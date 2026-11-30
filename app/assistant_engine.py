@@ -45,7 +45,7 @@ Net sales = gross minus returns. Net quantity likewise using Invoice_QTY ONLY wh
 Net_Price currency IRR. Dates jyear/jmonthN are Persian calendar.
 Always use qualified source columns. SELECT aliases may be used unqualified only in ORDER BY. Never use SELECT *.\nDo not wrap SQL in Markdown fences and do not append a semicolon.
 Never use any other tables, dynamic SQL, CTE, subqueries, or UNION.
-Always constrain the Persian year when the question supplies it.
+Always constrain the Persian year with a direct WHERE predicate: d.jyear = '1405' or d.jyear IN ('1404','1405') (at most five years). For period comparisons use one SELECT, conditional aggregation and NULLIF for division by zero; no OR, CTE, subquery or UNION. For first six months use d.jmonthN BETWEEN 1 AND 6. Use decimal arithmetic for growth percentage. A business product code (کد کالا), including a ten-digit code, refers to p.Product_Code as a quoted string unless explicitly specified otherwise. Quantity (مقدار تعدادی or مقدار فروش به تفکیک واحد) means Invoice_QTY; مبلغ means Net_Price.
 For explicit top N rankings return exactly N rows; otherwise use TOP (100) for non-aggregated row listings.
 Do not assume unsupported business definitions or unknown product names.
 """
@@ -140,12 +140,31 @@ def validate_sql(sql: str, top_n=None) -> str:
                 valid_status = True
     if not valid_status:
         raise ValueError("Confirmed status filter is missing")
-    # Require an explicit bounded Persian year to prevent accidental full-history scans.
-    if not any(isinstance(e, exp.EQ) and (
-        (isinstance(e.left, exp.Column) and e.left.name.lower() == "jyear" and isinstance(e.right, exp.Literal)) or
-        (isinstance(e.right, exp.Column) and e.right.name.lower() == "jyear" and isinstance(e.left, exp.Literal))
-    ) for e in where.find_all(exp.EQ)):
-        raise ValueError("A specific Persian year filter is required")
+    # Require a direct conjunctive filter on one to five literal Persian years.
+    def conjuncts(node):
+        if isinstance(node, exp.Paren):
+            return conjuncts(node.this)
+        if isinstance(node, exp.And):
+            return conjuncts(node.left) + conjuncts(node.right)
+        return [node]
+
+    date_aliases = {t.alias_or_name.lower() for t in tables if t.name.lower() == "dim_date"}
+    def year_column(node):
+        return isinstance(node, exp.Column) and node.table.lower() in date_aliases and node.name.lower() == "jyear"
+
+    def year_literal(node):
+        return isinstance(node, exp.Literal) and node.is_string and re.fullmatch(r"1[34][0-9]{2}", node.name)
+
+    valid_year = False
+    for item in conjuncts(where.this):
+        if isinstance(item, exp.EQ):
+            valid_year |= bool((year_column(item.left) and year_literal(item.right)) or
+                               (year_column(item.right) and year_literal(item.left)))
+        elif isinstance(item, exp.In) and year_column(item.this):
+            valid_year |= bool(1 <= len(item.expressions) <= 5 and
+                               all(year_literal(x) for x in item.expressions))
+    if not valid_year:
+        raise ValueError("A specific Persian year filter is required: use d.jyear = '1405' or IN with up to five quoted years")
     # Validate every dimension join against approved key pairs.
     alias_to_table = {t.alias_or_name.lower(): t.name.lower() for t in tables}
     joined_names = set(alias_to_table.values())
