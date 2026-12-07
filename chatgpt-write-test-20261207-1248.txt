@@ -1,1 +1,1 @@
-GitHub write connection test v1
+GitHub write connection test v2 - update successful
