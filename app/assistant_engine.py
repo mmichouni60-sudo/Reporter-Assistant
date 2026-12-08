@@ -13,7 +13,7 @@ from openai import OpenAI
 from sqlglot import parse_one, exp
 from app.business_rules import report_currency
 from app.report_formatter import column_metadata
-from app.data_freshness import read_watermark, freshness_metadata
+from app.data_freshness import watermark_cache
 
 logger = logging.getLogger('uvicorn.error')
 
@@ -291,19 +291,8 @@ def ask(question: str, connection_factory):
     except Exception as exc:
         logger.error("Report execution failed: error_type=%s, sqlstate=%s, message=%s", type(exc).__name__, exc.args[0] if getattr(exc, "args", None) else "unknown", str(exc)[:700])
         raise HTTPException(503, "Report execution failed; check server logs") from exc
-    watermark = None
-    watermark_failed = False
-    try:
-        with connection_factory() as connection:
-            connection.timeout = 5
-            cursor = connection.cursor()
-            cursor.execute("SET LOCK_TIMEOUT 3000")
-            watermark = read_watermark(cursor)
-    except Exception as exc:
-        watermark_failed = True
-        logger.warning("Sales watermark unavailable: error_type=%s, sqlstate=%s", type(exc).__name__, exc.args[0] if getattr(exc, "args", None) and isinstance(exc.args[0], str) and re.fullmatch(r"[A-Z0-9]{5}", exc.args[0]) else "unknown")
     return {"status": "ok", "title": plan["title"], "chart": plan["chart"],
             "currency": report_currency(sql), "column_metadata": column_metadata(sql),
-            "data_freshness": freshness_metadata(watermark, read_failed=watermark_failed), "columns": columns, "rows": rows[:output_limit],
+            "data_freshness": watermark_cache.get(connection_factory), "columns": columns, "rows": rows[:output_limit],
             "row_count": min(len(rows), output_limit), "truncated": len(rows) > output_limit,
             "sql": sql, "sql_repaired": repaired}
