@@ -1,0 +1,1 @@
+export async function ask(question,key){const response=await fetch('/api/assistant/ask',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':key},body:JSON.stringify({question}),cache:'no-store'});if(!response.ok)throw new Error(response.status===401?'کلید API نامعتبر است.':'خطای سرویس: '+response.status);return response.json();}
