@@ -1,0 +1,2 @@
+export function node(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);return e}
+export function table(report){const wrap=node('div');wrap.className='scroll';const t=node('table'),head=node('thead'),hr=node('tr'),body=node('tbody');for(const c of report.columns||[])hr.append(node('th',c));head.append(hr);for(const r of report.rows||[]){const tr=node('tr');for(const c of report.columns||[])tr.append(node('td',r[c]??'—'));body.append(tr)}t.append(head,body);wrap.append(t);return wrap}
