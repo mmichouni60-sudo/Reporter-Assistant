@@ -8,6 +8,7 @@ from app.schema_catalog import discover as discover_schema
 from decimal import Decimal
 from pathlib import Path
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 app = FastAPI(title="Reporter Assistant", version="0.1.0")
@@ -143,3 +144,12 @@ def schema_catalog(schema: str | None = Query(default=None, min_length=1, max_le
     """Read-only table/column/FK discovery; no business rows."""
     authorize(x_api_key)
     return discover_schema(connect, schema)
+
+
+UI_DIR = Path(__file__).with_name("ui")
+app.mount("/ui-assets/css", StaticFiles(directory=UI_DIR / "css"), name="ui-css")
+app.mount("/ui-assets/js", StaticFiles(directory=UI_DIR / "js"), name="ui-js")
+
+@app.get("/assistant", include_in_schema=False)
+def assistant_page():
+    return FileResponse(UI_DIR / "assistant.html", media_type="text/html")
