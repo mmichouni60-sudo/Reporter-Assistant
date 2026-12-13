@@ -5,7 +5,10 @@ from app.report_period import comparable_ytd, rolling_days
 def relative_intent(question):
     q = question.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
     q = " ".join(q.replace("\u200c", " ").strip(" ؟?").split())
-    grouped = re.fullmatch(r"(?:مبلغ )?فروش(?: خالص)? امسال نسبت به (?:مدت|دوره) مشابه سال قبل به تفکیک (گروه کالا|برند|کالا) (?:چند درصد رشد داشته است|مقایسه شود)", q)
+    ranking = re.fullmatch(r"بیشترین (رشد|افت) فروش (گروه کالا|کالا) نسبت به دوره مشابه سال قبل", q)
+    if ranking:
+        return "ytd", None, ranking[2], ranking[1]
+    grouped = re.fullmatch(r"(?:مبلغ )?فروش(?: خالص)? امسال نسبت به (?:مدت|دوره) مشابه سال قبل به تفکیک (گروه کالا|کالا) (?:چند درصد رشد داشته است|مقایسه شود)", q)
     if grouped:
         return "ytd", None, grouped[1]
     if re.fullmatch(r"(?:مبلغ )?فروش(?: خالص)? امسال نسبت به (?:مدت|دوره) مشابه سال قبل چند درصد رشد داشته است", q):
@@ -19,7 +22,8 @@ def label(key):
 
 def build_period_report(cursor, watermark, intent):
     mode, days = intent[:2]
-    dimension = intent[2] if len(intent) == 3 else None
+    dimension = intent[2] if len(intent) >= 3 else None
+    ranking = intent[3] if len(intent) == 4 else None
     def amount(p):
         return ("SUM(CASE WHEN d.DateID BETWEEN %d AND %d AND f.Is_Return=0 THEN f.Net_Price "
                 "WHEN d.DateID BETWEEN %d AND %d AND f.Is_Return=1 THEN -f.Net_Price ELSE 0 END)"
@@ -48,7 +52,6 @@ def build_period_report(cursor, watermark, intent):
     if dimension:
         dimensions = {
             "گروه کالا": ("p.Hierarch1", "p.Hierarch1"),
-            "برند": ("p.Brand_Name", "p.Brand_Name"),
             "کالا": ("p.Product_Code, p.Product_Name", "p.Company_ID, p.Product_ID, p.Product_Code, p.Product_Name"),
         }
         projection, grouping = dimensions[dimension]
@@ -57,7 +60,14 @@ def build_period_report(cursor, watermark, intent):
         # Exclude groups with transactions exclusively outside the compared windows.
         sql += " GROUP BY " + grouping
         sql += " HAVING SUM(CASE WHEN d.DateID BETWEEN %d AND %d THEN 1 WHEN d.DateID BETWEEN %d AND %d THEN 1 ELSE 0 END) > 0" % (a["start"],a["end"],b["start"],b["end"])
-        sql += " ORDER BY " + x + " DESC"
+        if ranking:
+            direction = "DESC" if ranking == "رشد" else "ASC"
+            comparison = ">" if ranking == "رشد" else "<"
+            sql += f" AND {y} > 0 AND {x} {comparison} {y}"
+            sql += f" ORDER BY Growth_Percent {direction}, " + grouping
+            title = "بیشترین " + ranking + " درصدی - " + title
+        else:
+            sql += " ORDER BY " + x + " DESC"
         title += " به تفکیک " + dimension
         chart = "bar" if dimension != "کالا" else "table"
     return {"sql":sql,"title":title,"chart":chart,"clarification":""}, periods
