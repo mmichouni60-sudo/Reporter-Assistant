@@ -10,6 +10,7 @@ import re
 from decimal import Decimal
 from fastapi import HTTPException
 from openai import OpenAI
+from app.ai_provider import request_plan
 from sqlglot import parse_one, exp
 from app.business_rules import report_currency
 from app.report_formatter import column_metadata
@@ -224,8 +225,7 @@ def validate_or_repair_sql(plan, question, client):
     except ValueError as initial_error:
         logger.warning("Generated SQL rejected: %s; attempting one repair", str(initial_error))
         try:
-            response = client.responses.create(
-                model=os.getenv("OPENAI_MODEL", "gpt-5-mini"),
+            repaired, _ = request_plan(client,
                 instructions=(
                     PROMPT
                     + "\nRepair the rejected SQL using the validation error. "
@@ -242,7 +242,6 @@ def validate_or_repair_sql(plan, question, client):
                                  "schema": SCHEMA, "strict": True}},
                 store=False,
             )
-            repaired = json.loads(response.output_text)
         except Exception as exc:
             logger.warning("SQL repair planning failed: %s", type(exc).__name__)
             return None, False
@@ -259,17 +258,18 @@ def ask(question: str, connection_factory):
     if not os.getenv("OPENAI_API_KEY"):
         raise HTTPException(503, "OPENAI_API_KEY is not configured")
     try:
-        client = OpenAI(timeout=35.0)
-        result = client.responses.create(
-            model=os.getenv("OPENAI_MODEL", "gpt-5-mini"),
+        client = OpenAI(timeout=35.0, max_retries=0)
+        plan, model_used = request_plan(client,
             instructions=PROMPT,
             input=question,
             text={"format": {"type": "json_schema", "name": "sql_plan",
                              "schema": SCHEMA, "strict": True}},
             store=False
         )
-        plan = json.loads(result.output_text)
+    except HTTPException:
+        raise
     except Exception as exc:
+        logger.warning("AI initialization failed: %s", type(exc).__name__)
         raise HTTPException(502, "AI planning failed") from exc
     if not plan.get("sql"):
         return {"status": "needs_clarification", "message": plan.get("clarification") or "اطلاعات کافی نیست"}
@@ -295,4 +295,4 @@ def ask(question: str, connection_factory):
             "currency": report_currency(sql), "column_metadata": column_metadata(sql),
             "data_freshness": watermark_cache.get(connection_factory), "columns": columns, "rows": rows[:output_limit],
             "row_count": min(len(rows), output_limit), "truncated": len(rows) > output_limit,
-            "sql": sql, "sql_repaired": repaired}
+            "sql": sql, "sql_repaired": repaired, "planning_model": model_used}
