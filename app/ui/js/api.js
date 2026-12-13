@@ -1,1 +1,9 @@
-export async function ask(question,key){const response=await fetch('/api/assistant/ask',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':key},body:JSON.stringify({question}),cache:'no-store'});if(!response.ok)throw new Error(response.status===401?'کلید API نامعتبر است.':'خطای سرویس: '+response.status);return response.json();}
+export async function ask(question,key){
+ const response=await fetch('/api/assistant/ask',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':key},body:JSON.stringify({question}),cache:'no-store'});
+ if(!response.ok){
+  let detail;try{detail=(await response.json()).detail}catch{}
+  const safe=typeof detail==='string'&&detail.length<=300&&/[\u0600-\u06ff]/.test(detail);
+  throw new Error(response.status===401?'کلید API سامانه نامعتبر است.':safe?detail:'خطای سرویس: '+response.status);
+ }
+ return response.json();
+}
