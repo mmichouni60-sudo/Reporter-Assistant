@@ -1,0 +1,29 @@
+import unittest
+from unittest.mock import patch
+from app.period_reports import relative_intent, build_period_report
+from app.assistant_engine import validate_sql
+
+class PeriodTemplateTests(unittest.TestCase):
+    def test_intent(self):
+        self.assertEqual(relative_intent("فروش ۳۰ روز گذشته چقدر است؟"), ("rolling",30))
+        self.assertEqual(relative_intent("فروش امسال نسبت به مدت مشابه سال قبل چند درصد رشد داشته است؟"), ("ytd",None))
+        self.assertIsNone(relative_intent("فروش ۳۰ روز گذشته به تفکیک کالا"))
+
+    @patch("app.period_reports.comparable_ytd")
+    def test_ytd_sql(self, resolve):
+        resolve.return_value = {"current":{"start":14050101,"end":14050922},"previous":{"start":14040101,"end":14040922},"equal_days":True}
+        plan, periods = build_period_report(None,20261213,("ytd",None))
+        sql = validate_sql(plan["sql"])
+        self.assertIn("14040922",sql)
+        self.assertIn("14050922",sql)
+        self.assertIn("NULLIF",sql)
+        self.assertIn("1404/09/22",plan["title"])
+
+    @patch("app.period_reports.rolling_days")
+    def test_rolling_sql(self, resolve):
+        from app.report_period import Period
+        resolve.return_value = Period(14041220,14050119,20260311,20260408,29)
+        plan, _ = build_period_report(None,20260408,("rolling",30))
+        sql = validate_sql(plan["sql"])
+        self.assertIn("14041220",sql)
+        self.assertIn("14050119",sql)
