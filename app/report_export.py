@@ -31,8 +31,13 @@ def make_xlsx(report: ExportReport):
     sheet.sheet_view.rightToLeft = True
     sheet.freeze_panes = "A2"
     meta = {m.get("name"): m for m in report.column_metadata}
+    labels = {"product_group":"گروه کالا","hierarch1":"گروه کالا","product_name":"نام کالا","product_code":"کد کالا","product_unit":"واحد کالا","net_sales_irr":"فروش خالص","gross_sales_irr":"فروش ناخالص","returns_irr":"مرجوعی","jmonthn":"ماه","jyear":"سال"}
     for j, name in enumerate(report.columns, 1):
-        cell = put(sheet, 1, j, name)
+        heading = labels.get(name.lower(), name)
+        if meta.get(name, {}).get("unit") == "IRR" or name.lower().endswith("_irr"):
+            heading += " (ریال)"
+        cell = put(sheet, 1, j, heading)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="243B58")
         sheet.column_dimensions[get_column_letter(j)].width = 26
@@ -50,7 +55,11 @@ def make_xlsx(report: ExportReport):
                     value = str(value)
             cell = put(sheet, i, j, value)
             if isinstance(value, Decimal):
-                cell.number_format = "#,##0.######"
+                cell.number_format = "#,##0" if value == value.to_integral_value() else "#,##0.######"
+            if i % 2 == 0:
+                cell.fill = PatternFill("solid", fgColor="F1F5F9")
+        sheet.row_dimensions[i].height = 21
+    sheet.row_dimensions[1].height = 28
     sheet.auto_filter.ref = sheet.dimensions
     info = book.create_sheet("مشخصات")
     info.sheet_view.rightToLeft = True
