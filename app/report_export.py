@@ -1,4 +1,5 @@
 """Export a report snapshot without querying the database."""
+import re
 from io import BytesIO
 from decimal import Decimal, InvalidOperation
 from openpyxl import Workbook
@@ -34,6 +35,11 @@ def make_xlsx(report: ExportReport):
     labels = {"product_group":"گروه کالا","hierarch1":"گروه کالا","product_name":"نام کالا","product_code":"کد کالا","product_unit":"واحد کالا","net_sales_irr":"فروش خالص","gross_sales_irr":"فروش ناخالص","returns_irr":"مرجوعی","jmonthn":"ماه","jyear":"سال"}
     for j, name in enumerate(report.columns, 1):
         heading = labels.get(name.lower(), name)
+        year = re.fullmatch(r'(net_sales|gross_sales|returns)_(14\d{2})', name.lower())
+        if year and meta.get(name, {}).get('kind') == 'amount':
+            heading = labels[year[1] + '_irr'] + ' سال ' + year[2].translate(str.maketrans('0123456789', '۰۱۲۳۴۵۶۷۸۹'))
+        if meta.get(name, {}).get('kind') == 'percentage':
+            heading = 'درصد رشد (%)' if name.lower() == 'growth_percent' else heading + ' (%)'
         if meta.get(name, {}).get("unit") == "IRR" or name.lower().endswith("_irr"):
             heading += " (ریال)"
         cell = put(sheet, 1, j, heading)
@@ -55,7 +61,7 @@ def make_xlsx(report: ExportReport):
                     value = str(value)
             cell = put(sheet, i, j, value)
             if isinstance(value, Decimal):
-                cell.number_format = "#,##0" if value == value.to_integral_value() else "#,##0.######"
+                cell.number_format = "0.00" if meta.get(name, {}).get("kind") == "percentage" else "#,##0" if value == value.to_integral_value() else "#,##0.######"
             if i % 2 == 0:
                 cell.fill = PatternFill("solid", fgColor="F1F5F9")
         sheet.row_dimensions[i].height = 21
