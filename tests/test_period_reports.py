@@ -27,3 +27,18 @@ class PeriodTemplateTests(unittest.TestCase):
         sql = validate_sql(plan["sql"])
         self.assertIn("14041220",sql)
         self.assertIn("14050119",sql)
+
+    @patch("app.period_reports.comparable_ytd")
+    def test_grouped_comparison(self, resolve):
+        resolve.return_value = {"current":{"start":14050101,"end":14050922},"previous":{"start":14040101,"end":14040922},"equal_days":True}
+        for dimension, column in (("گروه کالا","Hierarch1"),("برند","Brand_Name"),("کالا","Product_Code")):
+            with self.subTest(dimension=dimension):
+                intent = relative_intent("فروش امسال نسبت به مدت مشابه سال قبل به تفکیک " + dimension + " مقایسه شود")
+                self.assertEqual(intent, ("ytd",None,dimension))
+                plan, _ = build_period_report(None,20261213,intent)
+                sql = validate_sql(plan["sql"])
+                self.assertIn(column,sql)
+                self.assertIn("GROUP BY",sql)
+                self.assertIn("HAVING",sql)
+                self.assertIn("14040922",sql)
+                self.assertIn("14050922",sql)
