@@ -153,3 +153,12 @@ app.mount("/ui-assets/js", StaticFiles(directory=UI_DIR / "js"), name="ui-js")
 @app.get("/assistant", include_in_schema=False)
 def assistant_page():
     return FileResponse(UI_DIR / "assistant.html", media_type="text/html")
+
+
+from app.report_export import ExportReport, make_xlsx
+from fastapi.responses import Response
+
+@app.post("/api/reports/export/xlsx")
+def export_xlsx(report: ExportReport, x_api_key: str = Header(default="")):
+    authorize(x_api_key)
+    return Response(make_xlsx(report), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="report.xlsx"', "Cache-Control": "no-store"})
