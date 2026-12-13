@@ -29,7 +29,7 @@ ALLOWED = {
         "full": "sale.Dim_Date",
         "columns": {"MiladiDateKey", "jyear", "jmonthN", "DateID", "J_Day", "JquarterN", "JWeekNum", "JWeekDay", "Fa_Year_Month_No_Seq", "Jalali_1", "Miladi"}
     },
-    "dim_product": {"full": "sale.Dim_Product", "columns": {"Product_ID_BK", "Product_ID", "Company_ID", "Product_Name", "Product_Code", "Hierarch1", "Brand_Name", "Group_Name", "Category_Name", "Product_Unit"}}
+    "dim_product": {"full": "sale.Dim_Product", "columns": {"Product_ID_BK", "Product_ID", "Company_ID", "Product_Name", "Product_Code", "Hierarch1", "Group_Name", "Category_Name", "Product_Unit"}}
 }
 PROMPT = """You translate colloquial Persian questions into Microsoft SQL Server SELECT queries.
 Return a JSON object with keys sql, title, chart, clarification.
@@ -38,7 +38,7 @@ If the user requests fields outside the available schema, return empty sql and e
 Use only these tables and columns:
 sale.Fact_Invoice f: Invoice_ID, Invoice_Item_ID, Product_ID, Invoice_QTY, Net_Price, Is_Return, Invoice_Status, Creation_Date_ID
 sale.Dim_Date d: MiladiDateKey, jyear, jmonthN, DateID, J_Day, JquarterN, JWeekNum, JWeekDay, Fa_Year_Month_No_Seq, Jalali_1, Miladi
-sale.Dim_Product p: Product_ID_BK, Product_ID, Company_ID, Product_Name, Product_Code, Hierarch1, Brand_Name, Group_Name, Category_Name, Product_Unit
+sale.Dim_Product p: Product_ID_BK, Product_ID, Company_ID, Product_Name, Product_Code, Hierarch1, Group_Name, Category_Name, Product_Unit
 JOIN f.Creation_Date_ID = d.MiladiDateKey.
 For product reports JOIN f.Product_ID = p.Product_ID_BK (unique); never join to p.Product_ID.
 Never filter p.Is_Active_SCD: all values are NULL.
@@ -53,7 +53,7 @@ Never use any other tables, dynamic SQL, CTE, subqueries, or UNION.
 Always constrain the Persian year with a direct WHERE predicate: d.jyear = '1405' or d.jyear IN ('1404','1405') (at most five years). For period comparisons use one SELECT, conditional aggregation and NULLIF for division by zero; no OR, CTE, subquery or UNION. For first six months use d.jmonthN BETWEEN 1 AND 6. Use decimal arithmetic for growth percentage. A business product code (کد کالا), including a ten-digit code, refers to p.Product_Code as a quoted string unless explicitly specified otherwise. Quantity (مقدار تعدادی or مقدار فروش به تفکیک واحد) means Invoice_QTY; مبلغ means Net_Price.
 For explicit top N rankings return exactly N rows; otherwise use TOP (100) for non-aggregated row listings.
 For comparisons explicitly distinguish full calendar years from equivalent elapsed periods. Never label unequal periods as like-for-like growth. DateID is integer Persian YYYYMMDD, J_Day is day of Persian month. For explicit comparable day-level periods use conditional aggregation with DateID BETWEEN integer start and end for each year, retaining the mandatory direct year filter. Include both exact ranges in the title. Do not invent calendar conversions or assume the latest sales date. If the cutoff is not explicitly provided, ask for it. For weeks use jyear with JWeekNum; for quarters use jyear with JquarterN. Do not infer working days from holidays. For explicitly requested matching complete months, apply the same direct d.jmonthN filter to both years and state the years and month range in the title. If the requested comparison period is ambiguous, ask whether full years or matching months are intended.
-Do not assume unsupported business definitions or unknown product names.
+Brand data is unreliable and unavailable for reporting. Ask for a product group breakdown instead of brand.\nDo not assume unsupported business definitions or unknown product names.
 """
 SCHEMA = {
     "type": "object",
