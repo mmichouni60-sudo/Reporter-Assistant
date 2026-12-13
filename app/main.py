@@ -132,11 +132,14 @@ def dashboard():
 
 class AssistantQuestion(BaseModel):
     question: str = Field(min_length=5, max_length=1000)
+    previous_questions: list[str] = Field(default_factory=list, max_length=3)
 
 @app.post("/api/assistant/ask")
 def assistant_ask(payload: AssistantQuestion, x_api_key: str = Header(default="")):
     authorize(x_api_key)
-    return ask_ai(payload.question, connect)
+    if any(not 5 <= len(q) <= 1000 for q in payload.previous_questions):
+        raise HTTPException(422, 'Invalid conversation context')
+    return ask_ai(payload.question, connect, previous_questions=payload.previous_questions)
 
 @app.get("/api/schema/catalog")
 def schema_catalog(schema: str | None = Query(default=None, min_length=1, max_length=128),
