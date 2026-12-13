@@ -1,4 +1,5 @@
 """Conservative output metadata; preserve raw values."""
+import re
 from sqlglot import parse_one, exp
 
 def column_metadata(sql):
@@ -12,7 +13,7 @@ def column_metadata(sql):
         kind = "unknown"
         if label.endswith(("_percent", "_pct")):
             kind, unit = "percentage", "%"
-        elif source & {"net_price"} and label.endswith("_irr"):
+        elif source & {"net_price"} and (label.endswith("_irr") or re.fullmatch(r"(?:net_sales|gross_sales|returns)_14\d{2}", label)):
             kind, unit = "amount", "IRR"
         elif "invoice_qty" in source and label.endswith(("_qty", "_quantity")):
             kind, unit = "quantity", "Product_Unit"
