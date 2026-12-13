@@ -8,3 +8,5 @@ main{max-width:1600px;width:100%;margin:0 auto}th{background:#eaf0f8;color:#243b
 @media print{body{font-size:10pt;line-height:1.45}article h2{font-size:15pt;margin:6pt 0}article p{margin:5pt 0}td,th{padding:4pt 5pt}article svg{max-height:52mm}article .question{padding:4pt}#history{background:white}thead{display:table-header-group}}
 
 @media print{html,body{height:auto!important;min-height:0!important;margin:0!important;padding:0!important}main,#history,article.print-report{display:block;height:auto!important;min-height:0!important;margin:0!important;padding:0!important;overflow:visible!important}article.print-report>*:last-child{margin-bottom:0}body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+
+#report-nav{display:grid;gap:8px;max-height:55vh;overflow:auto}.history-link{text-align:right;white-space:normal;overflow-wrap:anywhere;font-size:12px;width:100%}#follow-up{width:auto;margin-inline-end:6px}
