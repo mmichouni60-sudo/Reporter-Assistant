@@ -2,3 +2,7 @@
 main{max-width:1600px;width:100%;margin:0 auto}th{background:#eaf0f8;color:#243b58}tbody tr:nth-child(even){background:#f8fafc}td.numeric{direction:ltr;text-align:right;font-variant-numeric:tabular-nums}article{padding:24px}#clear{background:#475569}button:focus-visible,a:focus-visible{outline:3px solid #93c5fd;outline-offset:3px}.chart-legend{display:flex;flex-wrap:wrap;gap:16px}.chart-legend span{border-inline-start:5px solid;padding-inline-start:8px}
 
 @media print{body{display:block;background:white}aside,main>h1,main>label,main>input,#freshness,#ask,.export-controls,details{display:none!important}main,#history{width:100%;max-width:none;padding:0;margin:0;border:0}#history>article:not(.print-report){display:none}article{border:0;padding:0;margin:0}.scroll{overflow:visible}table{white-space:normal;font-size:10pt}thead{display:table-header-group}tr{break-inside:avoid}svg{min-width:0!important;max-width:100%;height:auto} }
+
+.export-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
+@page{size:A4;margin:12mm}
+@media print{body{font-size:10pt;line-height:1.45}article h2{font-size:15pt;margin:6pt 0}article p{margin:5pt 0}td,th{padding:4pt 5pt}article svg{max-height:52mm}article .question{padding:4pt}#history{background:white}thead{display:table-header-group}}
