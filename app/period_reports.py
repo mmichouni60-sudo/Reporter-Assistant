@@ -5,6 +5,9 @@ from app.report_period import comparable_ytd, rolling_days
 def relative_intent(question):
     q = question.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
     q = " ".join(q.replace("\u200c", " ").strip(" ؟?").split())
+    grouped = re.fullmatch(r"(?:مبلغ )?فروش(?: خالص)? امسال نسبت به (?:مدت|دوره) مشابه سال قبل به تفکیک (گروه کالا|برند|کالا) (?:چند درصد رشد داشته است|مقایسه شود)", q)
+    if grouped:
+        return "ytd", None, grouped[1]
     if re.fullmatch(r"(?:مبلغ )?فروش(?: خالص)? امسال نسبت به (?:مدت|دوره) مشابه سال قبل چند درصد رشد داشته است", q):
         return "ytd", None
     match = re.fullmatch(r"(?:مبلغ )?فروش(?: خالص)? (30|90|365) روز گذشته(?: چقدر است)?", q)
@@ -15,7 +18,8 @@ def label(key):
     return s[:4]+"/"+s[4:6]+"/"+s[6:]
 
 def build_period_report(cursor, watermark, intent):
-    mode, days = intent
+    mode, days = intent[:2]
+    dimension = intent[2] if len(intent) == 3 else None
     def amount(p):
         return ("SUM(CASE WHEN d.DateID BETWEEN %d AND %d AND f.Is_Return=0 THEN f.Net_Price "
                 "WHEN d.DateID BETWEEN %d AND %d AND f.Is_Return=1 THEN -f.Net_Price ELSE 0 END)"
@@ -40,4 +44,20 @@ def build_period_report(cursor, watermark, intent):
         raise ValueError("Unsupported period")
     years = ",".join("'%d'" % y for y in range(start//10000,end//10000+1))
     sql = f"SELECT {fields} FROM sale.Fact_Invoice f JOIN sale.Dim_Date d ON f.Creation_Date_ID=d.MiladiDateKey WHERE f.Invoice_Status IN (2,11) AND d.jyear IN ({years}) AND d.DateID BETWEEN {start} AND {end}"
-    return {"sql":sql,"title":title,"chart":"table","clarification":""}, periods
+    chart = "table"
+    if dimension:
+        dimensions = {
+            "گروه کالا": ("p.Hierarch1", "p.Hierarch1"),
+            "برند": ("p.Brand_Name", "p.Brand_Name"),
+            "کالا": ("p.Product_Code, p.Product_Name", "p.Company_ID, p.Product_ID, p.Product_Code, p.Product_Name"),
+        }
+        projection, grouping = dimensions[dimension]
+        sql = sql.replace("SELECT ", "SELECT " + projection + ", ", 1)
+        sql = sql.replace(" WHERE ", " JOIN sale.Dim_Product p ON f.Product_ID=p.Product_ID_BK WHERE ", 1)
+        # Exclude groups with transactions exclusively outside the compared windows.
+        sql += " GROUP BY " + grouping
+        sql += " HAVING SUM(CASE WHEN d.DateID BETWEEN %d AND %d THEN 1 WHEN d.DateID BETWEEN %d AND %d THEN 1 ELSE 0 END) > 0" % (a["start"],a["end"],b["start"],b["end"])
+        sql += " ORDER BY " + x + " DESC"
+        title += " به تفکیک " + dimension
+        chart = "bar" if dimension != "کالا" else "table"
+    return {"sql":sql,"title":title,"chart":chart,"clarification":""}, periods
