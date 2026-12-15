@@ -32,7 +32,7 @@ def make_xlsx(report: ExportReport):
     sheet.sheet_view.rightToLeft = True
     sheet.freeze_panes = "A2"
     meta = {m.get("name"): m for m in report.column_metadata}
-    labels = {"product_group":"گروه کالا","hierarch1":"گروه کالا","product_name":"نام کالا","product_code":"کد کالا","product_unit":"واحد کالا","net_sales_irr":"فروش خالص","gross_sales_irr":"فروش ناخالص","returns_irr":"مرجوعی","jmonthn":"ماه","jyear":"سال"}
+    labels = {"previous_net_sales_irr":"فروش خالص دوره قبل","current_net_sales_irr":"فروش خالص دوره جاری","product_group":"گروه کالا","hierarch1":"گروه کالا","product_name":"نام کالا","product_code":"کد کالا","product_unit":"واحد کالا","net_sales_irr":"فروش خالص","gross_sales_irr":"فروش ناخالص","returns_irr":"مرجوعی","jmonthn":"ماه","jyear":"سال"}
     for j, name in enumerate(report.columns, 1):
         heading = labels.get(name.lower(), name)
         year = re.fullmatch(r'(net_sales|gross_sales|returns)_(14\d{2})(?:_irr)?', name.lower())
