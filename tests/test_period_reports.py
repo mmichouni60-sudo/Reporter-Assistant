@@ -52,3 +52,19 @@ class PeriodTemplateTests(unittest.TestCase):
             sql = validate_sql(plan["sql"])
             self.assertIn("Growth_Percent " + direction, sql)
             self.assertIn(" > 0", sql)
+
+    @patch("app.period_reports.consecutive_days")
+    def test_consecutive_templates(self, resolve):
+        resolve.return_value = {"current":{"start":14050823,"end":14050922},"previous":{"start":14050723,"end":14050822},"equal_days":True}
+        for suffix in ("", " به تفکیک گروه کالا", " به تفکیک کالا"):
+            intent = relative_intent("فروش ۳۰ روز اخیر با ۳۰ روز قبل" + suffix + " مقایسه شود")
+            plan, _ = build_period_report(None,20261213,intent)
+            sql = validate_sql(plan["sql"])
+            self.assertIn("Previous_Net_Sales_IRR",sql)
+            self.assertIn("Current_Net_Sales_IRR",sql)
+            self.assertIn("14050822",sql)
+            self.assertIn("14050823",sql)
+    def test_consecutive_intent(self):
+        for days in (30,90,365):
+            self.assertEqual(relative_intent(f"فروش {days} روز اخیر با {days} روز قبل مقایسه شود"),("consecutive",days,None))
+        self.assertIsNone(relative_intent("فروش ۳۰ روز اخیر با ۹۰ روز قبل مقایسه شود"))
