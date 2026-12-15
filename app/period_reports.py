@@ -1,10 +1,13 @@
 """Fixed SQL templates for explicitly supported relative-period questions."""
 import re
-from app.report_period import comparable_ytd, rolling_days
+from app.report_period import comparable_ytd, rolling_days, consecutive_days
 
 def relative_intent(question):
     q = question.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
     q = " ".join(q.replace("\u200c", " ").strip(" ؟?").split())
+    consecutive = re.fullmatch(r"(?:مبلغ )?فروش(?: خالص)? (30|90|365) روز اخیر با \1 روز قبل(?: به تفکیک (گروه کالا|کالا))? مقایسه شود", q)
+    if consecutive:
+        return "consecutive", int(consecutive[1]), consecutive[2]
     ranking = re.fullmatch(r"بیشترین (رشد|افت) فروش (گروه کالا|کالا) نسبت به دوره مشابه سال قبل", q)
     if ranking:
         return "ytd", None, ranking[2], ranking[1]
@@ -28,11 +31,13 @@ def build_period_report(cursor, watermark, intent):
         return ("SUM(CASE WHEN d.DateID BETWEEN %d AND %d AND f.Is_Return=0 THEN f.Net_Price "
                 "WHEN d.DateID BETWEEN %d AND %d AND f.Is_Return=1 THEN -f.Net_Price ELSE 0 END)"
                 % (p["start"], p["end"], p["start"], p["end"]))
-    if mode == "ytd":
-        periods = comparable_ytd(cursor, watermark)
+    if mode in ("ytd", "consecutive"):
+        periods = comparable_ytd(cursor, watermark) if mode == "ytd" else consecutive_days(cursor, watermark, days)
         a,b = periods["current"], periods["previous"]
         x,y = amount(a), amount(b)
         fields = f"{y} AS Net_Sales_{b['start']//10000}_IRR, {x} AS Net_Sales_{a['start']//10000}_IRR, 100.0 * ({x} - {y}) / NULLIF({y}, 0) AS Growth_Percent"
+        if mode == "consecutive":
+            fields = f"{y} AS Previous_Net_Sales_IRR, {x} AS Current_Net_Sales_IRR, 100.0 * ({x} - {y}) / NULLIF({y}, 0) AS Growth_Percent"
         start,end = b["start"],a["end"]
         title = f"فروش خالص {label(b['start'])} تا {label(b['end'])} در مقایسه با {label(a['start'])} تا {label(a['end'])}"
         if not periods["equal_days"]:
