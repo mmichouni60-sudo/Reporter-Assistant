@@ -1,4 +1,4 @@
-const labels={product_group:'گروه کالا',hierarch1:'گروه کالا',product_name:'نام کالا',product_code:'کد کالا',product_unit:'واحد کالا',jmonthn:'ماه',jyear:'سال',net_sales_irr:'فروش خالص',gross_sales_irr:'فروش ناخالص',returns_irr:'مرجوعی',return_amount_irr:'مرجوعی',net_qty:'تعداد خالص',growth_percent:'درصد رشد'};
+const labels={previous_net_sales_irr:'فروش خالص دوره قبل',current_net_sales_irr:'فروش خالص دوره جاری',product_group:'گروه کالا',hierarch1:'گروه کالا',product_name:'نام کالا',product_code:'کد کالا',product_unit:'واحد کالا',jmonthn:'ماه',jyear:'سال',net_sales_irr:'فروش خالص',gross_sales_irr:'فروش ناخالص',returns_irr:'مرجوعی',return_amount_irr:'مرجوعی',net_qty:'تعداد خالص',growth_percent:'درصد رشد'};
 export const metadata=(r,c)=>(r.column_metadata||[]).find(m=>m.name===c)||{};
 export function label(r,c){const m=metadata(r,c);const year=/^(net_sales|gross_sales|returns)_(14\d{2})(?:_irr)?$/i.exec(c);return (year&&m.kind==='amount'?labels[year[1].toLowerCase()+'_irr']+' سال '+digits(year[2]):labels[c.toLowerCase()]||c)+(m.unit==='IRR'?' (ریال)':m.unit==='%'?' (%)':'')}
 export function digits(s){return String(s).replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)])}
