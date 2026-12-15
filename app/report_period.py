@@ -58,3 +58,12 @@ def rolling_days(cursor, watermark, days):
     start_key = _key(_date(watermark) - timedelta(days=days - 1))
     start, _ = _lookup(cursor, "MiladiDateKey", start_key)
     return _period(cursor, start, end)
+
+
+def consecutive_days(cursor, watermark, days):
+    """Two adjacent inclusive windows of identical calendar length."""
+    current = rolling_days(cursor, watermark, days)
+    previous_cutoff = _key(_date(current.start_miladi) - timedelta(days=1))
+    previous = rolling_days(cursor, previous_cutoff, days)
+    return {"current": asdict(current), "previous": asdict(previous),
+            "equal_days": current.days == previous.days}
