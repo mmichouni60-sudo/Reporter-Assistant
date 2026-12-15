@@ -67,3 +67,16 @@ def consecutive_days(cursor, watermark, days):
     previous = rolling_days(cursor, previous_cutoff, days)
     return {"current": asdict(current), "previous": asdict(previous),
             "equal_days": current.days == previous.days}
+
+
+def explicit_comparison(cursor, watermark, bounds):
+    """First requested period is the baseline; second is the comparison."""
+    if len(bounds) != 4 or any(type(k) is not int for k in bounds):
+        raise ValueError("Invalid date bounds")
+    previous = _period(cursor, bounds[0], bounds[1])
+    current = _period(cursor, bounds[2], bounds[3])
+    if max(previous.end_miladi, current.end_miladi) > watermark:
+        raise ValueError("Period exceeds latest sales date")
+    overlap = max(previous.start_miladi, current.start_miladi) <= min(previous.end_miladi, current.end_miladi)
+    return {"previous": asdict(previous), "current": asdict(current),
+            "equal_days": previous.days == current.days, "overlap": overlap}
