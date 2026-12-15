@@ -68,3 +68,30 @@ class PeriodTemplateTests(unittest.TestCase):
         for days in (30,90,365):
             self.assertEqual(relative_intent(f"فروش {days} روز اخیر با {days} روز قبل مقایسه شود"),("consecutive",days,None))
         self.assertIsNone(relative_intent("فروش ۳۰ روز اخیر با ۹۰ روز قبل مقایسه شود"))
+
+
+    @patch("app.period_reports.explicit_comparison")
+    def test_explicit_comparison(self, resolve):
+        resolve.return_value = {"previous":{"start":14050101,"end":14050331},"current":{"start":14050401,"end":14050631},"equal_days":True,"overlap":False}
+        for suffix in ("", " به تفکیک گروه کالا", " به تفکیک کالا"):
+            intent = relative_intent("فروش از ۱۴۰۵/۰۱/۰۱ تا ۱۴۰۵/۰۳/۳۱ با فروش از ۱۴۰۵/۰۴/۰۱ تا ۱۴۰۵/۰۶/۳۱"+suffix+" مقایسه شود")
+            self.assertEqual(intent[1],(14050101,14050331,14050401,14050631))
+            plan, _ = build_period_report(None,20261213,intent)
+            sql = validate_sql(plan["sql"])
+            self.assertIn("14050331",sql)
+            self.assertIn("14050401",sql)
+            self.assertIn("Current_Net_Sales_IRR",sql)
+
+    def test_explicit_validation(self):
+        from app.report_period import explicit_comparison
+        from unittest.mock import patch
+        from app.report_period import Period
+        a = Period(14050101,14050102,20260321,20260322,2)
+        b = Period(14050102,14050104,20260322,20260324,3)
+        with patch("app.report_period._period",side_effect=[a,b]):
+            result = explicit_comparison(None,20261213,(a.start,a.end,b.start,b.end))
+            self.assertTrue(result["overlap"])
+            self.assertFalse(result["equal_days"])
+        with patch("app.report_period._period",side_effect=[a,b]):
+            with self.assertRaises(ValueError):
+                explicit_comparison(None,20260323,(a.start,a.end,b.start,b.end))
