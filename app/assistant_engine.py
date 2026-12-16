@@ -54,7 +54,7 @@ Never use any other tables, dynamic SQL, CTE, subqueries, or UNION.
 Always constrain the Persian year with a direct WHERE predicate: d.jyear = '1405' or d.jyear IN ('1404','1405') (at most five years). For period comparisons use one SELECT, conditional aggregation and NULLIF for division by zero; no OR, CTE, subquery or UNION. For first six months use d.jmonthN BETWEEN 1 AND 6. Use decimal arithmetic for growth percentage. A business product code (کد کالا), including a ten-digit code, refers to p.Product_Code as a quoted string unless explicitly specified otherwise. Quantity (مقدار تعدادی or مقدار فروش به تفکیک واحد) means Invoice_QTY; مبلغ means Net_Price.
 For explicit top N rankings return exactly N rows; otherwise use TOP (100) for non-aggregated row listings.
 For comparisons explicitly distinguish full calendar years from equivalent elapsed periods. Never label unequal periods as like-for-like growth. DateID is integer Persian YYYYMMDD, J_Day is day of Persian month. For explicit comparable day-level periods use conditional aggregation with DateID BETWEEN integer start and end for each year, retaining the mandatory direct year filter. Include both exact ranges in the title. Do not invent calendar conversions or assume the latest sales date. If the cutoff is not explicitly provided, ask for it. For weeks use jyear with JWeekNum; for quarters use jyear with JquarterN. Do not infer working days from holidays. For explicitly requested matching complete months, apply the same direct d.jmonthN filter to both years and state the years and month range in the title. If the requested comparison period is ambiguous, ask whether full years or matching months are intended.
-Brand data is unreliable and unavailable for reporting. Ask for a product group breakdown instead of brand.\nDo not assume unsupported business definitions or unknown product names.
+Use canonical aliases Net_Sales_1404, Net_Sales_1405 (substitute requested years), Growth_Percent. Do not project internal Company_ID or Product_ID unless explicitly requested; grouping keys may remain in GROUP BY. Never describe a year as complete unless completeness is verified. For ambiguous year comparisons ask whether matching periods or available annual totals are intended.\nBrand data is unreliable and unavailable for reporting. Ask for a product group breakdown instead of brand.\nDo not assume unsupported business definitions or unknown product names.
 """
 SCHEMA = {
     "type": "object",
@@ -322,8 +322,16 @@ def ask(question: str, connection_factory, previous_questions=(), previous_repor
     except Exception as exc:
         logger.error("Report execution failed: error_type=%s, sqlstate=%s, message=%s", type(exc).__name__, exc.args[0] if getattr(exc, "args", None) else "unknown", str(exc)[:700])
         raise HTTPException(503, "Report execution failed; check server logs") from exc
-    return {"status": "ok", "title": plan["title"], "chart": plan["chart"],
-            "currency": report_currency(sql), "column_metadata": column_metadata(sql),
-            "data_freshness": freshness if freshness is not None else watermark_cache.get(connection_factory), "report_periods": periods, "columns": columns, "rows": rows[:output_limit],
+    freshness = freshness if freshness is not None else watermark_cache.get(connection_factory)
+    title = plan["title"]
+    if not freshness.get("completeness_verified"):
+        title = re.sub(r"سال‌های کامل|سالهای کامل|سال های کامل", "سال‌های مورد بررسی", title)
+    if not re.search(r"شناسه|company_id|product_id", question, re.IGNORECASE):
+        hidden = {c for c in columns if c.lower() in {"company_id", "product_id"}}
+        columns = [c for c in columns if c not in hidden]
+        rows = [{k: v for k, v in row.items() if k not in hidden} for row in rows]
+    return {"status": "ok", "title": title, "chart": plan["chart"],
+            "currency": report_currency(sql), "column_metadata": [m for m in column_metadata(sql) if m["name"] in columns],
+            "data_freshness": freshness, "report_periods": periods, "columns": columns, "rows": rows[:output_limit],
             "row_count": min(len(rows), output_limit), "truncated": len(rows) > output_limit,
             "sql": sql, "sql_repaired": repaired, "planning_model": model_used}
