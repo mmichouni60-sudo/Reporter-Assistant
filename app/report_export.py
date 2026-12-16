@@ -34,12 +34,15 @@ def make_xlsx(report: ExportReport):
     meta = {m.get("name"): m for m in report.column_metadata}
     labels = {"previous_net_sales_irr":"فروش خالص دوره قبل","current_net_sales_irr":"فروش خالص دوره جاری","product_group":"گروه کالا","hierarch1":"گروه کالا","product_name":"نام کالا","product_code":"کد کالا","product_unit":"واحد کالا","net_sales_irr":"فروش خالص","gross_sales_irr":"فروش ناخالص","returns_irr":"مرجوعی","jmonthn":"ماه","jyear":"سال"}
     for j, name in enumerate(report.columns, 1):
-        heading = labels.get(name.lower(), name)
-        year = re.fullmatch(r'(net_sales|gross_sales|returns)_(14\d{2})(?:_irr)?', name.lower())
+        canonical = re.sub(r'^(net|gross)sales(?=14\d{2}$)', r'\1_sales_', name.lower())
+        if canonical == 'growthpercent':
+            canonical = 'growth_percent'
+        heading = labels.get(canonical, name)
+        year = re.fullmatch(r'(net_sales|gross_sales|returns)_(14\d{2})(?:_irr)?', canonical)
         if year and meta.get(name, {}).get('kind') == 'amount':
             heading = labels[year[1] + '_irr'] + ' سال ' + year[2].translate(str.maketrans('0123456789', '۰۱۲۳۴۵۶۷۸۹'))
         if meta.get(name, {}).get('kind') == 'percentage':
-            heading = 'درصد رشد (%)' if name.lower() == 'growth_percent' else heading + ' (%)'
+            heading = 'درصد رشد (%)' if canonical == 'growth_percent' else heading + ' (%)'
         if meta.get(name, {}).get("unit") == "IRR" or name.lower().endswith("_irr"):
             heading += " (ریال)"
         cell = put(sheet, 1, j, heading)
