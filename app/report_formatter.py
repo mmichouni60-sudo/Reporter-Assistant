@@ -9,6 +9,9 @@ def column_metadata(sql):
         name = projection.alias_or_name
         source = {c.name.lower() for c in projection.find_all(exp.Column)}
         label = name.lower()
+        label = re.sub(r"^(net|gross)sales(?=14\d{2}$)", r"\1_sales_", label)
+        if label == "growthpercent":
+            label = "growth_percent"
         unit = None
         kind = "unknown"
         if label.endswith(("_percent", "_pct")):
