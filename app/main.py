@@ -1,3 +1,4 @@
+from app.conversation import ReportContext
 import os
 import pyodbc
 from dotenv import load_dotenv
@@ -8,6 +9,7 @@ from app.schema_catalog import discover as discover_schema
 from decimal import Decimal
 from pathlib import Path
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 app = FastAPI(title="Reporter Assistant", version="0.1.0")
@@ -131,11 +133,15 @@ def dashboard():
 
 class AssistantQuestion(BaseModel):
     question: str = Field(min_length=5, max_length=1000)
+    previous_questions: list[str] = Field(default_factory=list, max_length=3)
+    previous_reports: list[ReportContext] = Field(default_factory=list, max_length=3)
 
 @app.post("/api/assistant/ask")
 def assistant_ask(payload: AssistantQuestion, x_api_key: str = Header(default="")):
     authorize(x_api_key)
-    return ask_ai(payload.question, connect)
+    if any(not 5 <= len(q) <= 1000 for q in payload.previous_questions):
+        raise HTTPException(422, 'Invalid conversation context')
+    return ask_ai(payload.question, connect, previous_questions=payload.previous_questions, previous_reports=payload.previous_reports)
 
 @app.get("/api/schema/catalog")
 def schema_catalog(schema: str | None = Query(default=None, min_length=1, max_length=128),
@@ -143,3 +149,21 @@ def schema_catalog(schema: str | None = Query(default=None, min_length=1, max_le
     """Read-only table/column/FK discovery; no business rows."""
     authorize(x_api_key)
     return discover_schema(connect, schema)
+
+
+UI_DIR = Path(__file__).with_name("ui")
+app.mount("/ui-assets/css", StaticFiles(directory=UI_DIR / "css"), name="ui-css")
+app.mount("/ui-assets/js", StaticFiles(directory=UI_DIR / "js"), name="ui-js")
+
+@app.get("/assistant", include_in_schema=False)
+def assistant_page():
+    return FileResponse(UI_DIR / "assistant.html", media_type="text/html")
+
+
+from app.report_export import ExportReport, make_xlsx
+from fastapi.responses import Response
+
+@app.post("/api/reports/export/xlsx")
+def export_xlsx(report: ExportReport, x_api_key: str = Header(default="")):
+    authorize(x_api_key)
+    return Response(make_xlsx(report), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="report.xlsx"', "Cache-Control": "no-store"})

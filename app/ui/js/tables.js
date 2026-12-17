@@ -1,0 +1,3 @@
+import {label,display,metadata} from './format.js';
+export function node(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);return e}
+export function table(report){const wrap=node('div');wrap.className='scroll';const t=node('table'),head=node('thead'),hr=node('tr'),body=node('tbody');for(const c of report.columns||[]){const th=node('th',label(report,c));th.scope='col';hr.append(th)}head.append(hr);for(const r of report.rows||[]){const tr=node('tr');for(const c of report.columns||[]){const td=node('td',display(report,c,r[c]));if(['amount','quantity','percentage'].includes(metadata(report,c).kind))td.className='numeric';tr.append(td)}body.append(tr)}t.append(head,body);wrap.append(t);return wrap}
