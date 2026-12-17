@@ -31,12 +31,23 @@ def build_period_report(cursor, watermark, intent):
     mode, days = intent[:2]
     dimension = intent[2] if len(intent) >= 3 else None
     ranking = intent[3] if len(intent) == 4 else None
+    if mode in ("ytd", "consecutive", "explicit"):
+        periods = comparable_ytd(cursor, watermark) if mode == "ytd" else (explicit_comparison(cursor, watermark, days) if mode == "explicit" else consecutive_days(cursor, watermark, days))
+    elif mode == "rolling":
+        from dataclasses import asdict
+        periods = {"current": asdict(rolling_days(cursor, watermark, days))}
+    else:
+        raise ValueError("Unsupported period")
+    return render_period_report(periods, mode, dimension, ranking, days=days), periods
+
+
+def render_period_report(periods, mode, dimension=None, ranking=None, group=None, days=None):
+    """Render previously resolved, validated date ranges; no model-generated SQL."""
     def amount(p):
         return ("SUM(CASE WHEN d.DateID BETWEEN %d AND %d AND f.Is_Return=0 THEN f.Net_Price "
                 "WHEN d.DateID BETWEEN %d AND %d AND f.Is_Return=1 THEN -f.Net_Price ELSE 0 END)"
                 % (p["start"], p["end"], p["start"], p["end"]))
     if mode in ("ytd", "consecutive", "explicit"):
-        periods = comparable_ytd(cursor, watermark) if mode == "ytd" else (explicit_comparison(cursor, watermark, days) if mode == "explicit" else consecutive_days(cursor, watermark, days))
         a,b = periods["current"], periods["previous"]
         x,y = amount(a), amount(b)
         fields = f"{y} AS Net_Sales_{b['start']//10000}_IRR, {x} AS Net_Sales_{a['start']//10000}_IRR, 100.0 * ({x} - {y}) / NULLIF({y}, 0) AS Growth_Percent"
@@ -48,18 +59,24 @@ def build_period_report(cursor, watermark, intent):
             title += " (تعداد روزهای دو دوره متفاوت است)"
         if periods.get("overlap"):
             title += " (بازه‌ها هم‌پوشانی دارند)"
-    elif mode == "rolling":
-        from dataclasses import asdict
-        a = asdict(rolling_days(cursor, watermark, days))
-        periods = {"current": a}
+    elif mode in ("rolling", "annual"):
+        a = periods["current"]
         start,end = a["start"],a["end"]
-        fields = amount(a) + " AS Net_Sales_IRR"
-        title = f"فروش خالص {days} روز تقویمی: {label(start)} تا {label(end)}"
+        x = amount(a)
+        fields = x + " AS Net_Sales_IRR"
+        title = (f"فروش خالص ثبت‌شده سال {start//10000}: {label(start)} تا {label(end)}"
+                 if mode == "annual" else f"فروش خالص {days or a['days']} روز تقویمی: {label(start)} تا {label(end)}")
     else:
         raise ValueError("Unsupported period")
     years = ",".join("'%d'" % y for y in range(start//10000,end//10000+1))
     sql = f"SELECT {fields} FROM sale.Fact_Invoice f JOIN sale.Dim_Date d ON f.Creation_Date_ID=d.MiladiDateKey WHERE f.Invoice_Status IN (2,11) AND d.jyear IN ({years}) AND d.DateID BETWEEN {start} AND {end}"
     chart = "table"
+    if dimension or group:
+        sql = sql.replace(" WHERE ", " JOIN sale.Dim_Product p ON f.Product_ID=p.Product_ID_BK WHERE ", 1)
+    if group:
+        # Escape the literal in addition to the ReportState character allowlist.
+        sql += " AND p.Hierarch1 = N'" + group.replace("'", "''") + "'"
+        title += " | گروه " + group
     if dimension:
         dimensions = {
             "گروه کالا": ("p.Hierarch1", "p.Hierarch1"),
@@ -67,10 +84,10 @@ def build_period_report(cursor, watermark, intent):
         }
         projection, grouping = dimensions[dimension]
         sql = sql.replace("SELECT ", "SELECT " + projection + ", ", 1)
-        sql = sql.replace(" WHERE ", " JOIN sale.Dim_Product p ON f.Product_ID=p.Product_ID_BK WHERE ", 1)
         # Exclude groups with transactions exclusively outside the compared windows.
         sql += " GROUP BY " + grouping
-        sql += " HAVING SUM(CASE WHEN d.DateID BETWEEN %d AND %d THEN 1 WHEN d.DateID BETWEEN %d AND %d THEN 1 ELSE 0 END) > 0" % (a["start"],a["end"],b["start"],b["end"])
+        if mode in ("ytd", "consecutive", "explicit"):
+            sql += " HAVING SUM(CASE WHEN d.DateID BETWEEN %d AND %d THEN 1 WHEN d.DateID BETWEEN %d AND %d THEN 1 ELSE 0 END) > 0" % (a["start"],a["end"],b["start"],b["end"])
         if ranking:
             direction = "DESC" if ranking == "رشد" else "ASC"
             comparison = ">" if ranking == "رشد" else "<"
@@ -81,4 +98,4 @@ def build_period_report(cursor, watermark, intent):
             sql += " ORDER BY " + x + " DESC"
         title += " به تفکیک " + dimension
         chart = "bar" if dimension != "کالا" else "table"
-    return {"sql":sql,"title":title,"chart":chart,"clarification":""}, periods
+    return {"sql":sql,"title":title,"chart":chart,"clarification":""}

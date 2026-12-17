@@ -13,6 +13,8 @@ from fastapi import HTTPException
 from openai import OpenAI
 from app.ai_provider import request_plan
 from app.period_reports import relative_intent, build_period_report
+from app.conversation_reports import (conversation_intent, resolve_conversation_report,
+                                      state_from_periods, ConversationClarification)
 from sqlglot import parse_one, exp
 from app.business_rules import report_currency
 from app.report_formatter import column_metadata
@@ -270,7 +272,12 @@ def ask(question: str, connection_factory, previous_questions=(), previous_repor
     intent = relative_intent(question)
     periods = None
     freshness = None
-    if intent:
+    state = None
+    try:
+        contextual = None if intent else conversation_intent(question, previous_reports)
+    except ConversationClarification as exc:
+        return {"status": "needs_clarification", "message": str(exc)}
+    if intent or contextual:
         freshness = watermark_cache.get(connection_factory)
         if freshness["watermark_status"] != "available":
             raise HTTPException(503, "تاریخ آخرین فروش قابل دریافت نیست.")
@@ -279,8 +286,15 @@ def ask(question: str, connection_factory, previous_questions=(), previous_repor
                 connection.timeout = 5
                 cursor = connection.cursor()
                 cursor.execute("SET LOCK_TIMEOUT 3000")
-                plan, periods = build_period_report(cursor, freshness["latest_confirmed_sales_date_key"], intent)
-            sql = validate_sql(plan["sql"])
+                watermark = freshness["latest_confirmed_sales_date_key"]
+                if contextual:
+                    plan, periods, state = resolve_conversation_report(cursor, watermark, contextual)
+                else:
+                    plan, periods = build_period_report(cursor, watermark, intent)
+                    state = state_from_periods(intent, periods)
+            sql = validate_sql(plan["sql"], top_n=state.limit)
+        except ConversationClarification as exc:
+            return {"status": "needs_clarification", "message": str(exc)}
         except Exception as exc:
             logger.warning("Period resolution failed: %s", type(exc).__name__)
             raise HTTPException(503, "تعیین بازه زمانی گزارش ناموفق بود.") from exc
@@ -307,7 +321,7 @@ def ask(question: str, connection_factory, previous_questions=(), previous_repor
         sql, repaired = validate_or_repair_sql(plan, question, client, context=conversation_input(question, previous_questions, previous_reports))
         if sql is None:
             return {"status": "rejected", "message": "SQL validation failed after one repair attempt", "sql": None}
-    output_limit = requested_top_n(question) or 200
+    output_limit = (state.limit if state else requested_top_n(question)) or 200
     try:
         with connection_factory() as connection:
             connection.timeout = 15
@@ -332,6 +346,6 @@ def ask(question: str, connection_factory, previous_questions=(), previous_repor
         rows = [{k: v for k, v in row.items() if k not in hidden} for row in rows]
     return {"status": "ok", "title": title, "chart": plan["chart"],
             "currency": report_currency(sql), "column_metadata": [m for m in column_metadata(sql) if m["name"] in columns],
-            "data_freshness": freshness, "report_periods": periods, "columns": columns, "rows": rows[:output_limit],
+            "data_freshness": freshness, "report_periods": periods, "report_state": state.model_dump(mode="json") if state else None, "columns": columns, "rows": rows[:output_limit],
             "row_count": min(len(rows), output_limit), "truncated": len(rows) > output_limit,
             "sql": sql, "sql_repaired": repaired, "planning_model": model_used}
