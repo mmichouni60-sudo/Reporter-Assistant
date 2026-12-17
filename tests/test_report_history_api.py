@@ -1,0 +1,80 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from app.main import app
+
+
+class ReportHistoryApiTests(TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        env = patch.dict("os.environ", {
+            "APP_API_KEY": "test-key",
+            "REPORT_HISTORY_DB": str(Path(temp.name) / "history.sqlite3"),
+        })
+        env.start()
+        self.addCleanup(env.stop)
+        self.client = TestClient(app)
+        self.headers = {"x-api-key": "test-key"}
+        self.question = {"question": "فروش خالص سال ۱۴۰۵"}
+        self.report = {"status": "ok", "title": "فروش خالص", "chart": "table",
+                       "columns": ["Net_Sales_IRR"], "rows": [{"Net_Sales_IRR": "12345.678"}],
+                       "report_state": {"mode": "annual", "bounds": [14050101, 14050922]},
+                       "data_freshness": {"latest_confirmed_sales_date_key": 20261213}}
+
+    def save(self):
+        with patch("app.main.ask_ai", return_value=self.report):
+            response = self.client.post("/api/assistant/ask", json=self.question, headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        storage = response.json()["history_storage"]
+        self.assertEqual(storage["status"], "saved")
+        return storage["id"]
+
+    def test_save_reopen_without_dwh_or_model_and_delete(self):
+        report_id = self.save()
+        with patch("app.main.ask_ai", side_effect=AssertionError("no model")), patch("app.main.connect", side_effect=AssertionError("no DWH")):
+            client = TestClient(app)
+            listed = client.get("/api/reports/history", headers=self.headers)
+            self.assertEqual(listed.status_code, 200)
+            self.assertEqual(listed.json()["items"][0]["id"], report_id)
+            self.assertEqual(listed.headers["cache-control"], "no-store")
+            path = f"/api/reports/history/{report_id}"
+            saved = client.get(path, headers=self.headers)
+            self.assertEqual(saved.status_code, 200)
+            self.assertEqual(saved.json()["report"], self.report)
+            self.assertEqual(saved.json()["question"], self.question["question"])
+            self.assertEqual(saved.headers["cache-control"], "no-store")
+            self.assertEqual(client.delete(path, headers=self.headers).status_code, 204)
+            self.assertEqual(client.get(path, headers=self.headers).status_code, 404)
+            self.assertEqual(client.delete(path, headers=self.headers).status_code, 404)
+
+    def test_all_history_routes_require_key(self):
+        report_id = self.save()
+        for method, path in [("GET", "/api/reports/history"), ("GET", f"/api/reports/history/{report_id}"),
+                             ("DELETE", f"/api/reports/history/{report_id}")]:
+            with self.subTest(method=method, path=path):
+                self.assertEqual(self.client.request(method, path).status_code, 401)
+                self.assertEqual(self.client.request(method, path, headers={"x-api-key": "wrong"}).status_code, 401)
+        self.assertEqual(self.client.get(f"/api/reports/history/{report_id}", headers=self.headers).status_code, 200)
+
+    def test_clarification_is_not_saved(self):
+        with patch("app.main.ask_ai", return_value={"status": "needs_clarification", "message": "توضیح لازم است"}):
+            response = self.client.post("/api/assistant/ask", json=self.question, headers=self.headers)
+        self.assertEqual(response.json()["status"], "needs_clarification")
+        self.assertNotIn("history_storage", response.json())
+        self.assertEqual(self.client.get("/api/reports/history", headers=self.headers).json()["items"], [])
+
+    def test_archive_failure_preserves_report_response(self):
+        with patch("app.main.ask_ai", return_value=self.report), patch("app.main.history_store", side_effect=OSError("failed")):
+            response = self.client.post("/api/assistant/ask", json=self.question, headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["rows"], self.report["rows"])
+            self.assertEqual(response.json()["history_storage"]["status"], "unavailable")
+            self.assertEqual(self.client.get("/api/reports/history", headers=self.headers).status_code, 503)
+
+    def test_page_validation(self):
+        for path in ["/api/reports/history?limit=101", "/api/reports/history?before_id=0", "/api/reports/history/0"]:
+            self.assertEqual(self.client.get(path, headers=self.headers).status_code, 422)

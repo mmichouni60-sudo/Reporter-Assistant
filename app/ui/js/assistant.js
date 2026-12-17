@@ -3,6 +3,7 @@ import {ask} from './api.js?v=20261217-memory2';
 import {node, table} from './tables.js';
 import {chart} from './charts.js';
 import {showFreshness} from './freshness.js';
+import {createHistoryPanel, savedDate} from './history.js?v=20261217-history1';
 
 const el = id => document.getElementById(id);
 const followUp = el('follow-up');
@@ -39,6 +40,7 @@ function reset() {
 
 followUp.addEventListener('change', updateMemoryStatus);
 el('key').addEventListener('input', () => {
+    archive.reset();
     reset();
     activeKey = null;
 });
@@ -48,12 +50,21 @@ el('clear').addEventListener('click', () => {
 });
 updateMemoryStatus();
 
-function renderReport(q, r) {
+function renderReport(q, r, archivedAt = null) {
     const a = node('article'), question = node('p', q);
     question.className = 'question';
     a.append(question);
     if (r.status === 'ok') {
         a.append(node('h2', r.title));
+        if (archivedAt) {
+            a.append(node('p', 'نسخه ذخیره‌شده در ' + savedDate(archivedAt) + ' — اطلاعات و هشدارهای مربوط به زمان تهیه گزارش'));
+        } else if (r.history_storage?.status === 'saved') {
+            a.append(node('p', 'در تاریخچه دائمی ذخیره شد.'));
+        } else if (r.history_storage?.status === 'unavailable') {
+            const warning = node('p', 'گزارش اجرا شد، اما ذخیره در تاریخچه دائمی ناموفق بود.');
+            warning.className = 'warning';
+            a.append(warning);
+        }
         if (r.planning_model) {
             const model = node('p', 'مدل برنامه‌ریزی اولیه: ' + r.planning_model);
             model.className = 'model-info';
@@ -63,7 +74,7 @@ function renderReport(q, r) {
         const fresh = node('p');
         showFreshness(fresh, r.data_freshness);
         a.append(fresh);
-        showFreshness(el('freshness'), r.data_freshness);
+        if (!archivedAt) showFreshness(el('freshness'), r.data_freshness);
         const c = chart(r);
         if (c) a.append(c);
         a.append(table(r));
@@ -81,7 +92,13 @@ function renderReport(q, r) {
     link.className = 'history-link';
     link.addEventListener('click', () => a.scrollIntoView({behavior: 'smooth'}));
     el('report-nav').prepend(link);
+    return a;
 }
+
+const archive = createHistoryPanel(() => el('key').value, snapshot => {
+    const article = renderReport(snapshot.question, snapshot.report, snapshot.created_at);
+    article.scrollIntoView({behavior: 'smooth'});
+});
 
 el('ask').addEventListener('submit', async e => {
     e.preventDefault();
@@ -120,6 +137,7 @@ el('ask').addEventListener('submit', async e => {
         }
         updateMemoryStatus();
         renderReport(q, r);
+        if (r.history_storage?.status === 'saved') void archive.refreshIfLoaded();
         el('question').value = '';
         if (related && lastReceived !== null && lastReceived !== expectedStructured) {
             el('status').textContent = 'حافظه ارسالی و دریافتی یکسان نیست؛ صفحه را با Ctrl+F5 تازه کنید.';

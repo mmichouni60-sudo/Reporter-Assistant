@@ -17,20 +17,26 @@ class Element {
     append(...children) { this.children.push(...children); }
     prepend(child) { this.children.unshift(child); }
     replaceChildren(...children) { this.children = children; }
+    scrollIntoView() {}
     async fire(name) { await this.listeners[name]?.({preventDefault() {}}); }
 }
 let sequence = 0;
 const annual = year => ({mode: 'annual', bounds: [year * 10000 + 101, year * 10000 + 922], dimension: 'گروه کالا'});
 const compare = {mode: 'ytd', bounds: [14040101, 14040922, 14050101, 14050922], dimension: 'گروه کالا'};
 
-async function fixture(responses) {
-    const elements = Object.fromEntries(['key', 'question', 'follow-up', 'ask', 'clear', 'send', 'status', 'memory-status', 'history', 'report-nav', 'freshness'].map(id => [id, new Element()]));
+async function fixture(responses, archiveResponses = []) {
+    const elements = Object.fromEntries(['key', 'question', 'follow-up', 'ask', 'clear', 'send', 'status', 'memory-status', 'history', 'report-nav', 'freshness', 'saved-reports', 'saved-status', 'saved-load', 'saved-more'].map(id => [id, new Element()]));
     const requests = [];
     globalThis.document = {
         getElementById: id => elements[id],
         createElement: () => new Element(),
     };
     globalThis.fetch = async (url, options) => {
+        if (url.startsWith('/api/reports/history')) {
+            const next = archiveResponses.shift();
+            assert.ok(next, 'archive response required');
+            return {ok: true, json: async () => next};
+        }
         assert.equal(url, '/api/assistant/ask');
         const body = JSON.parse(options.body);
         requests.push(body);
@@ -119,7 +125,25 @@ test('legacy server reports missing diagnostic visibly', async () => {
 
 test('HTML loads a versioned entry point with editable memory switch', () => {
     const html = readFileSync(new URL('../../app/ui/assistant.html', import.meta.url), 'utf8');
-    assert.match(html, /assistant\.js\?v=20261217-memory2/);
+    assert.match(html, /assistant\.js\?v=20261217-history1/);
     assert.match(html, /id="follow-up"[^>]*checked/);
     assert.match(html, /id="memory-status"/);
+});
+
+
+test('opening an archived report does not replace conversation context', async () => {
+    const archived = {id: 123, question: 'گزارش قدیمی', title: 'فروش سال ۱۴۰۳', created_at: '2026-12-17T16:00:00+00:00', row_count: 0};
+    const {elements, requests, send} = await fixture([
+        {report_state: annual(1405)}, {report_state: annual(1404)},
+    ], [
+        {items: [archived], next_before_id: null},
+        {...archived, report: {status: 'ok', title: archived.title, rows: [], columns: [], report_state: annual(1403)}},
+    ]);
+    await send('گزارش نخست');
+    await elements['saved-load'].fire('click');
+    await elements['saved-reports'].children[0].children[0].fire('click');
+    assert.equal(elements.history.children.length, 2);
+    assert.match(elements.history.children[0].children[2].textContent, /نسخه ذخیره‌شده/);
+    await send('همین گزارش برای سال ۱۴۰۴');
+    assert.deepEqual(requests[1].previous_reports.map(r => r.state), [annual(1405)]);
 });

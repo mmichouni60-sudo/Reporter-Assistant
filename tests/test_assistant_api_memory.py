@@ -1,4 +1,6 @@
 """Check the real FastAPI request/response memory contract (no DWH needed)."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -9,6 +11,11 @@ from app.main import app
 
 class AssistantApiMemoryTests(TestCase):
     def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        archive = patch.dict("os.environ", {"REPORT_HISTORY_DB": str(Path(temp.name) / "history.sqlite3")})
+        archive.start()
+        self.addCleanup(archive.stop)
         self.client = TestClient(app)
         self.headers = {"x-api-key": "test-key"}
         self.payload = {
@@ -22,7 +29,7 @@ class AssistantApiMemoryTests(TestCase):
         }
 
     def test_structured_state_reaches_engine_and_count_returns_to_ui(self):
-        expected = {"status": "ok", "title": "گزارش", "report_state": {
+        expected = {"status": "ok", "title": "گزارش", "columns": [], "rows": [], "report_state": {
             "mode": "annual", "bounds": [14040101, 14041229], "dimension": "گروه کالا",
         }}
         with patch.dict("os.environ", {"APP_API_KEY": "test-key"}), patch("app.main.ask_ai", return_value=expected) as ask:
@@ -48,4 +55,4 @@ class AssistantApiMemoryTests(TestCase):
         response = self.client.get("/assistant")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertIn("assistant.js?v=20261217-memory2", response.text)
+        self.assertIn("assistant.js?v=20261217-history1", response.text)

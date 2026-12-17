@@ -1,4 +1,9 @@
 from app.conversation import ReportContext
+from app.report_history import history_store
+from fastapi.encoders import jsonable_encoder
+from fastapi import Path as ApiPath
+from fastapi.responses import JSONResponse, Response
+import logging
 import os
 import pyodbc
 from dotenv import load_dotenv
@@ -142,12 +147,64 @@ def assistant_ask(payload: AssistantQuestion, x_api_key: str = Header(default=""
     if any(not 5 <= len(q) <= 1000 for q in payload.previous_questions):
         raise HTTPException(422, 'Invalid conversation context')
     result = ask_ai(payload.question, connect, previous_questions=payload.previous_questions, previous_reports=payload.previous_reports)
+    if result.get("status") == "ok":
+        try:
+            saved = history_store().save(payload.question, jsonable_encoder(result))
+            result = {**result, "history_storage": {"status": "saved", **saved}}
+        except Exception as exc:
+            # Report execution succeeded even if the local archive is unavailable.
+            # Do not log report data, file paths, SQL, or credentials.
+            logging.getLogger("uvicorn.error").warning("Report history save failed: %s", type(exc).__name__)
+            result = {**result, "history_storage": {"status": "unavailable"}}
     # Safe diagnostic: counts only, never report content or credentials.
     return {**result, "memory_context": {
         "received_questions": len(payload.previous_questions),
         "received_reports": len(payload.previous_reports),
         "received_structured_reports": sum(report.state is not None for report in payload.previous_reports),
     }}
+
+# History is currently shared by all holders of the configured application key.
+# Individual ownership will be introduced with the user/RBAC phase.
+@app.get("/api/reports/history")
+def list_report_history(limit: int = Query(25, ge=1, le=100),
+                        before_id: int | None = Query(None, ge=1, le=2**63-1),
+                        x_api_key: str = Header(default="")):
+    authorize(x_api_key)
+    try:
+        result = history_store().list(limit, before_id)
+    except Exception as exc:
+        logging.getLogger("uvicorn.error").warning("Report history read failed: %s", type(exc).__name__)
+        raise HTTPException(503, "تاریخچه گزارش‌ها در دسترس نیست.") from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/reports/history/{report_id}")
+def get_report_history(report_id: int = ApiPath(ge=1, le=2**63-1),
+                       x_api_key: str = Header(default="")):
+    authorize(x_api_key)
+    try:
+        result = history_store().get(report_id)
+    except Exception as exc:
+        logging.getLogger("uvicorn.error").warning("Report history read failed: %s", type(exc).__name__)
+        raise HTTPException(503, "تاریخچه گزارش‌ها در دسترس نیست.") from exc
+    if result is None:
+        raise HTTPException(404, "گزارش ذخیره‌شده یافت نشد.")
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/api/reports/history/{report_id}", status_code=204)
+def delete_report_history(report_id: int = ApiPath(ge=1, le=2**63-1),
+                          x_api_key: str = Header(default="")):
+    authorize(x_api_key)
+    try:
+        deleted = history_store().delete(report_id)
+    except Exception as exc:
+        logging.getLogger("uvicorn.error").warning("Report history delete failed: %s", type(exc).__name__)
+        raise HTTPException(503, "حذف گزارش ذخیره‌شده ناموفق بود.") from exc
+    if not deleted:
+        raise HTTPException(404, "گزارش ذخیره‌شده یافت نشد.")
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
 
 @app.get("/api/schema/catalog")
 def schema_catalog(schema: str | None = Query(default=None, min_length=1, max_length=128),
@@ -167,7 +224,6 @@ def assistant_page():
 
 
 from app.report_export import ExportReport, make_xlsx
-from fastapi.responses import Response
 
 @app.post("/api/reports/export/xlsx")
 def export_xlsx(report: ExportReport, x_api_key: str = Header(default="")):
