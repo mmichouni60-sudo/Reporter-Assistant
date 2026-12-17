@@ -1,3 +1,137 @@
 import {exportControls} from './export.js';
-import {ask} from './api.js';import {node,table} from './tables.js';import {chart} from './charts.js';import {showFreshness} from './freshness.js';
-const el=id=>document.getElementById(id);let previous=[],reports=[],sequence=0,activeKey=null;function reset(){previous=[];reports=[];el('history').replaceChildren();el('report-nav').replaceChildren();}el('key').addEventListener('input',()=>{reset();activeKey=null;});el('clear').addEventListener('click',()=>{reset();el('freshness').textContent='تاریخ آخرین فروش پس از دریافت گزارش نمایش داده می‌شود.'});el('ask').addEventListener('submit',async e=>{e.preventDefault();const q=el('question').value.trim(),key=el('key').value;if(q.length<5||!key){el('status').textContent='سؤال و کلید API را وارد کنید.';return}if(activeKey!==key){reset();activeKey=key;}el('key').disabled=true;el('follow-up').disabled=true;el('send').disabled=true;el('clear').disabled=true;el('question').disabled=true;try{el('status').textContent='در حال پردازش...';const related=el('follow-up').checked;if(!related){previous=[];reports=[];}const r=await ask(q,key,related?previous:[],related?reports:[]),a=node('article'),question=node('p',q);question.className='question';a.append(question);if(r.status==='ok'){a.append(node('h2',r.title));if(r.planning_model){const model=node('p','مدل برنامه‌ریزی اولیه: '+r.planning_model);model.className='model-info';a.append(model);}a.append(exportControls(r,()=>el('key').value,a));const fresh=node('p');showFreshness(fresh,r.data_freshness);a.append(fresh);showFreshness(el('freshness'),r.data_freshness);const c=chart(r);if(c)a.append(c);a.append(table(r));if(r.truncated)a.append(node('p','نتایج محدود شده‌اند.'));const details=node('details');details.append(node('summary','مشاهده SQL'),node('pre',r.sql||''));a.append(details)}else{a.append(node('p',r.message||'پاسخ قابل ارائه نیست.'))}a.id='report-'+(++sequence);el('history').prepend(a);const link=node('button',q);link.type='button';link.className='history-link';link.addEventListener('click',()=>a.scrollIntoView({behavior:'smooth'}));el('report-nav').prepend(link);if(r.status==='ok'||r.status==='needs_clarification'){if(!related)reports=[];if(r.status==='ok')reports=[...reports,{question:q,title:r.title.slice(0,1000),...(r.report_state?{state:r.report_state}:{})}].slice(-3);previous=[...(related?previous:[]),q].slice(-3);}el('question').value='';el('status').textContent='پاسخ دریافت شد.'}catch(err){el('status').textContent=err.message}finally{el('key').disabled=false;el('follow-up').disabled=false;el('send').disabled=false;el('clear').disabled=false;el('question').disabled=false}});
+import {ask} from './api.js?v=20261217-memory2';
+import {node, table} from './tables.js';
+import {chart} from './charts.js';
+import {showFreshness} from './freshness.js';
+
+const el = id => document.getElementById(id);
+const followUp = el('follow-up');
+let previous = [], reports = [], sequence = 0, activeKey = null, lastReceived = null, busy = false;
+
+// Each new page starts a fresh, related conversation. Browsers can otherwise
+// restore a previously unchecked checkbox even though HTML defaults to checked.
+followUp.checked = true;
+
+function updateMemoryStatus() {
+    const count = reports.filter(report => report.state != null).length;
+    const n = new Intl.NumberFormat('fa-IR');
+    let message = followUp.checked
+        ? 'حافظه فعال — ' + n.format(count) + ' گزارش آماده برای ادامه'
+        : 'حافظه غیرفعال — سؤال بعدی مستقل اجرا می‌شود.';
+    if (lastReceived != null && followUp.checked) {
+        message += ' | دریافت‌شده در آخرین درخواست: ' + n.format(lastReceived);
+    }
+    el('memory-status').textContent = message;
+}
+
+function resetContext() {
+    previous = [];
+    reports = [];
+    lastReceived = null;
+    updateMemoryStatus();
+}
+
+function reset() {
+    resetContext();
+    el('history').replaceChildren();
+    el('report-nav').replaceChildren();
+}
+
+followUp.addEventListener('change', updateMemoryStatus);
+el('key').addEventListener('input', () => {
+    reset();
+    activeKey = null;
+});
+el('clear').addEventListener('click', () => {
+    reset();
+    el('freshness').textContent = 'تاریخ آخرین فروش پس از دریافت گزارش نمایش داده می‌شود.';
+});
+updateMemoryStatus();
+
+function renderReport(q, r) {
+    const a = node('article'), question = node('p', q);
+    question.className = 'question';
+    a.append(question);
+    if (r.status === 'ok') {
+        a.append(node('h2', r.title));
+        if (r.planning_model) {
+            const model = node('p', 'مدل برنامه‌ریزی اولیه: ' + r.planning_model);
+            model.className = 'model-info';
+            a.append(model);
+        }
+        a.append(exportControls(r, () => el('key').value, a));
+        const fresh = node('p');
+        showFreshness(fresh, r.data_freshness);
+        a.append(fresh);
+        showFreshness(el('freshness'), r.data_freshness);
+        const c = chart(r);
+        if (c) a.append(c);
+        a.append(table(r));
+        if (r.truncated) a.append(node('p', 'نتایج محدود شده‌اند.'));
+        const details = node('details');
+        details.append(node('summary', 'مشاهده SQL'), node('pre', r.sql || ''));
+        a.append(details);
+    } else {
+        a.append(node('p', r.message || 'پاسخ قابل ارائه نیست.'));
+    }
+    a.id = 'report-' + (++sequence);
+    el('history').prepend(a);
+    const link = node('button', q);
+    link.type = 'button';
+    link.className = 'history-link';
+    link.addEventListener('click', () => a.scrollIntoView({behavior: 'smooth'}));
+    el('report-nav').prepend(link);
+}
+
+el('ask').addEventListener('submit', async e => {
+    e.preventDefault();
+    if (busy) return;
+    const q = el('question').value.trim(), key = el('key').value;
+    if (q.length < 5 || !key) {
+        el('status').textContent = 'سؤال و کلید API را وارد کنید.';
+        return;
+    }
+    if (activeKey !== key) {
+        reset();
+        activeKey = key;
+    }
+    // Capture the intended mode before disabling the controls.
+    const related = followUp.checked;
+    if (!related) resetContext();
+    busy = true;
+    const controls = ['key', 'follow-up', 'send', 'clear', 'question'].map(el);
+    controls.forEach(control => control.disabled = true);
+    try {
+        el('status').textContent = 'در حال پردازش...';
+        const expectedStructured = reports.filter(report => report.state != null).length;
+        const r = await ask(q, key, previous, reports);
+        const received = r.memory_context?.received_structured_reports;
+        lastReceived = Number.isInteger(received) ? received : null;
+        // Keep only successful reports. A clarification does not erase a report.
+        if (r.status === 'ok') {
+            reports = [...reports, {
+                question: q,
+                title: r.title.slice(0, 1000),
+                ...(r.report_state ? {state: r.report_state} : {}),
+            }].slice(-3);
+        }
+        if (r.status === 'ok' || r.status === 'needs_clarification') {
+            previous = [...previous, q].slice(-3);
+        }
+        updateMemoryStatus();
+        renderReport(q, r);
+        el('question').value = '';
+        if (related && lastReceived !== null && lastReceived !== expectedStructured) {
+            el('status').textContent = 'حافظه ارسالی و دریافتی یکسان نیست؛ صفحه را با Ctrl+F5 تازه کنید.';
+        } else if (related && lastReceived === null) {
+            el('status').textContent = 'پاسخ دریافت شد؛ نسخه سرور برای بررسی حافظه قابل تشخیص نیست. سرور را مجدداً اجرا کنید.';
+        } else {
+            el('status').textContent = 'پاسخ دریافت شد.';
+        }
+    } catch (err) {
+        el('status').textContent = err.message;
+    } finally {
+        busy = false;
+        controls.forEach(control => control.disabled = false);
+    }
+});

@@ -141,7 +141,13 @@ def assistant_ask(payload: AssistantQuestion, x_api_key: str = Header(default=""
     authorize(x_api_key)
     if any(not 5 <= len(q) <= 1000 for q in payload.previous_questions):
         raise HTTPException(422, 'Invalid conversation context')
-    return ask_ai(payload.question, connect, previous_questions=payload.previous_questions, previous_reports=payload.previous_reports)
+    result = ask_ai(payload.question, connect, previous_questions=payload.previous_questions, previous_reports=payload.previous_reports)
+    # Safe diagnostic: counts only, never report content or credentials.
+    return {**result, "memory_context": {
+        "received_questions": len(payload.previous_questions),
+        "received_reports": len(payload.previous_reports),
+        "received_structured_reports": sum(report.state is not None for report in payload.previous_reports),
+    }}
 
 @app.get("/api/schema/catalog")
 def schema_catalog(schema: str | None = Query(default=None, min_length=1, max_length=128),
@@ -157,7 +163,7 @@ app.mount("/ui-assets/js", StaticFiles(directory=UI_DIR / "js"), name="ui-js")
 
 @app.get("/assistant", include_in_schema=False)
 def assistant_page():
-    return FileResponse(UI_DIR / "assistant.html", media_type="text/html")
+    return FileResponse(UI_DIR / "assistant.html", media_type="text/html", headers={"Cache-Control": "no-store"})
 
 
 from app.report_export import ExportReport, make_xlsx
