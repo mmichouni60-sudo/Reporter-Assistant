@@ -3,7 +3,7 @@ import {ask} from './api.js?v=20261217-memory2';
 import {node, table} from './tables.js';
 import {chart} from './charts.js';
 import {showFreshness} from './freshness.js';
-import {createHistoryPanel, savedDate} from './history.js?v=20261217-history1';
+import {createHistoryPanel, savedDate} from './history.js?v=20261218-history2';
 
 const el = id => document.getElementById(id);
 const followUp = el('follow-up');
@@ -45,6 +45,7 @@ el('key').addEventListener('input', () => {
     activeKey = null;
 });
 el('clear').addEventListener('click', () => {
+    archive.cancelOpen();
     reset();
     el('freshness').textContent = 'تاریخ آخرین فروش پس از دریافت گزارش نمایش داده می‌شود.';
 });
@@ -95,14 +96,45 @@ function renderReport(q, r, archivedAt = null) {
     return a;
 }
 
-const archive = createHistoryPanel(() => el('key').value, snapshot => {
+function contextEntry(question, report) {
+    return {
+        question,
+        title: report.title.slice(0, 1000),
+        ...(report.report_state ? {state: report.report_state} : {}),
+    };
+}
+
+const archive = createHistoryPanel(() => el('key').value, (snapshot, key) => {
+    // Successful authenticated selection anchors the next related question.
+    // Start from this report rather than mixing it with unrelated earlier reports.
+    if (activeKey !== key) {
+        reset();
+        activeKey = key;
+    } else {
+        resetContext();
+    }
     const article = renderReport(snapshot.question, snapshot.report, snapshot.created_at);
+    if (snapshot.report.status === 'ok' && followUp.checked) {
+        previous = [snapshot.question];
+        reports = [contextEntry(snapshot.question, snapshot.report)];
+        updateMemoryStatus();
+        el('status').textContent = snapshot.report.report_state
+            ? 'گزارش ذخیره‌شده مبنای سؤال مرتبط بعدی است.'
+            : 'این گزارش پارامتر ساختاریافته ندارد؛ برای ادامه دقیق، گزارش اصلی را دوباره اجرا کنید.';
+    } else {
+        el('status').textContent = 'گزارش فقط برای مشاهده باز شد؛ حافظه مکالمه غیرفعال است.';
+    }
     article.scrollIntoView({behavior: 'smooth'});
-});
+    return el('status').textContent;
+}, () => !busy);
 
 el('ask').addEventListener('submit', async e => {
     e.preventDefault();
     if (busy) return;
+    if (archive.isOpening()) {
+        el('status').textContent = 'ابتدا منتظر باز شدن گزارش ذخیره‌شده بمانید.';
+        return;
+    }
     const q = el('question').value.trim(), key = el('key').value;
     if (q.length < 5 || !key) {
         el('status').textContent = 'سؤال و کلید API را وارد کنید.';
@@ -126,11 +158,7 @@ el('ask').addEventListener('submit', async e => {
         lastReceived = Number.isInteger(received) ? received : null;
         // Keep only successful reports. A clarification does not erase a report.
         if (r.status === 'ok') {
-            reports = [...reports, {
-                question: q,
-                title: r.title.slice(0, 1000),
-                ...(r.report_state ? {state: r.report_state} : {}),
-            }].slice(-3);
+            reports = [...reports, contextEntry(q, r)].slice(-3);
         }
         if (r.status === 'ok' || r.status === 'needs_clarification') {
             previous = [...previous, q].slice(-3);

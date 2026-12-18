@@ -55,4 +55,4 @@ class AssistantApiMemoryTests(TestCase):
         response = self.client.get("/assistant")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertIn("assistant.js?v=20261217-history1", response.text)
+        self.assertIn("assistant.js?v=20261218-history2", response.text)

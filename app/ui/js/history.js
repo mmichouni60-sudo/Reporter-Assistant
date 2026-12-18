@@ -17,17 +17,17 @@ async function request(key, path = '', method = 'GET') {
     return method === 'DELETE' ? null : response.json();
 }
 
-// Persistent history is separate from the temporary conversation context.
-export function createHistoryPanel(getKey, onOpen) {
+// The caller chooses how to resume conversation from a selected snapshot.
+export function createHistoryPanel(getKey, onOpen, canOpen = () => true) {
     const el = id => document.getElementById(id);
     const list = el('saved-reports'), status = el('saved-status'),
         load = el('saved-load'), more = el('saved-more');
-    let generation = 0, loaded = false, busy = false, before = null;
+    let generation = 0, loaded = false, busy = false, opening = false, before = null;
 
     function reset() {
         generation++;
         loaded = false;
-        busy = false;
+        busy = opening = false;
         before = null;
         list.replaceChildren();
         status.textContent = 'کلید API را وارد کنید و «بارگذاری تاریخچه» را بزنید.';
@@ -35,7 +35,7 @@ export function createHistoryPanel(getKey, onOpen) {
         more.hidden = true;
     }
 
-    async function run(operation) {
+    async function run(operation, selecting = false) {
         if (busy) return;
         const key = getKey();
         if (!key) {
@@ -45,6 +45,7 @@ export function createHistoryPanel(getKey, onOpen) {
         const token = ++generation;
         const current = () => token === generation && key === getKey();
         busy = true;
+        opening = selecting;
         load.disabled = more.disabled = true;
         status.textContent = 'در حال پردازش...';
         try {
@@ -53,7 +54,7 @@ export function createHistoryPanel(getKey, onOpen) {
             if (current()) status.textContent = err.message;
         } finally {
             if (current()) {
-                busy = false;
+                busy = opening = false;
                 load.disabled = more.disabled = false;
             }
         }
@@ -66,12 +67,18 @@ export function createHistoryPanel(getKey, onOpen) {
         open.type = 'button';
         open.className = 'history-link';
         open.title = item.title;
-        open.addEventListener('click', () => run(async (key, current) => {
-            const snapshot = await request(key, '/' + encodeURIComponent(item.id));
-            if (!current()) return;
-            onOpen(snapshot);
-            status.textContent = 'نسخه ذخیره‌شده باز شد.';
-        }));
+        open.addEventListener('click', () => {
+            if (!canOpen()) {
+                status.textContent = 'ابتدا منتظر پایان سؤال جاری بمانید.';
+                return;
+            }
+            return run(async (key, current) => {
+                const snapshot = await request(key, '/' + encodeURIComponent(item.id));
+                if (!current()) return;
+                const message = onOpen(snapshot, key);
+                status.textContent = typeof message === 'string' ? message : 'نسخه ذخیره‌شده باز شد.';
+            }, true);
+        });
         const remove = node('button', 'حذف');
         remove.type = 'button';
         remove.className = 'saved-delete';
@@ -105,5 +112,13 @@ export function createHistoryPanel(getKey, onOpen) {
     load.addEventListener('click', () => fetchPage());
     more.addEventListener('click', () => { if (before != null) return fetchPage(true); });
     reset();
-    return {reset, refreshIfLoaded: () => { if (loaded) return fetchPage(); }};
+    function cancelOpen() {
+        if (!opening) return;
+        generation++;
+        busy = opening = false;
+        load.disabled = more.disabled = false;
+        status.textContent = 'باز کردن گزارش لغو شد.';
+    }
+    return {reset, cancelOpen, isOpening: () => opening,
+        refreshIfLoaded: () => { if (loaded) return fetchPage(); }};
 }

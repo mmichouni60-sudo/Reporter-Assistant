@@ -42,6 +42,15 @@ class ReportHistoryTests(unittest.TestCase):
         self.assertEqual(read["created_at"], result["created_at"])
         self.assertEqual(read["question"], "فروش سال ۱۴۰۵")
 
+    def test_archived_state_can_drive_related_report(self):
+        from app.conversation_reports import conversation_intent
+        report_id = self.store.save("فروش سال ۱۴۰۵", sample())["id"]
+        saved = ReportHistory(self.path).get(report_id)
+        context = [{"question": saved["question"], "title": saved["report"]["title"],
+                    "state": saved["report"]["report_state"]}]
+        self.assertEqual(conversation_intent("همین گزارش را برای سال ۱۴۰۴ بده.", context),
+                         ("annual", 1404, "گروه کالا", None))
+
     def test_order_pagination_and_metadata_only(self):
         ids = [self.store.save("گزارش شماره " + str(i), sample())["id"] for i in range(5)]
         first = self.store.list(2)

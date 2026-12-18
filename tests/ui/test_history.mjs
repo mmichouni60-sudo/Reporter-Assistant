@@ -87,3 +87,20 @@ test('refresh loaded archive, but do not request archive before first load', asy
     assert.equal(calls.length, 2);
     assert.equal(els['saved-reports'].children.length, 1);
 });
+
+test('cancelling new-conversation selection ignores delayed archived response', async () => {
+    let release;
+    const {els, opened, history} = panel([
+        {items: [row], next_before_id: null},
+        () => new Promise(resolve => {release = resolve;}),
+    ]);
+    await els['saved-load'].fire('click');
+    const pending = els['saved-reports'].children[0].children[0].fire('click');
+    assert.equal(history.isOpening(), true);
+    history.cancelOpen();
+    assert.equal(history.isOpening(), false);
+    release({ok: true, json: async () => ({...row, report: {status: 'ok'}})});
+    await pending;
+    assert.deepEqual(opened, []);
+    assert.equal(els['saved-reports'].children.length, 1);
+});

@@ -125,25 +125,86 @@ test('legacy server reports missing diagnostic visibly', async () => {
 
 test('HTML loads a versioned entry point with editable memory switch', () => {
     const html = readFileSync(new URL('../../app/ui/assistant.html', import.meta.url), 'utf8');
-    assert.match(html, /assistant\.js\?v=20261217-history1/);
+    assert.match(html, /assistant\.js\?v=20261218-history2/);
     assert.match(html, /id="follow-up"[^>]*checked/);
     assert.match(html, /id="memory-status"/);
 });
 
 
-test('opening an archived report does not replace conversation context', async () => {
-    const archived = {id: 123, question: 'گزارش قدیمی', title: 'فروش سال ۱۴۰۳', created_at: '2026-12-17T16:00:00+00:00', row_count: 0};
-    const {elements, requests, send} = await fixture([
-        {report_state: annual(1405)}, {report_state: annual(1404)},
-    ], [
-        {items: [archived], next_before_id: null},
-        {...archived, report: {status: 'ok', title: archived.title, rows: [], columns: [], report_state: annual(1403)}},
-    ]);
-    await send('گزارش نخست');
+const archived = {id: 123, question: 'فروش خالص سال ۱۴۰۵ به تفکیک گروه کالا', title: 'فروش سال ۱۴۰۵', created_at: '2026-12-17T16:00:00+00:00', row_count: 0};
+const archivePage = {items: [archived], next_before_id: null};
+const archiveSnapshot = {...archived, report: {status: 'ok', title: archived.title, rows: [], columns: [], report_state: annual(1405)}};
+
+async function openSaved(elements) {
     await elements['saved-load'].fire('click');
     await elements['saved-reports'].children[0].children[0].fire('click');
-    assert.equal(elements.history.children.length, 2);
+}
+
+test('reopened report in a new browser session is the basis of the next question', async () => {
+    const {elements, requests, send} = await fixture([
+        {report_state: annual(1404)}, {report_state: compare},
+    ], [archivePage, archiveSnapshot]);
+    await openSaved(elements);
+    assert.equal(elements.history.children.length, 1);
     assert.match(elements.history.children[0].children[2].textContent, /نسخه ذخیره‌شده/);
-    await send('همین گزارش برای سال ۱۴۰۴');
+    assert.match(elements['memory-status'].textContent, /۱ گزارش آماده/);
+    assert.match(elements['saved-status'].textContent, /مبنای سؤال مرتبط/);
+    await send('همین گزارش را برای سال ۱۴۰۴ بده.');
+    assert.deepEqual(requests[0].previous_reports, [{
+        question: archived.question, title: archived.title, state: annual(1405),
+    }]);
+    // The first submission must not reset the authenticated archived reference.
+    assert.equal(elements.history.children.length, 2);
+    await send('حالا این دو سال را با هم مقایسه کن.');
+    assert.deepEqual(requests[1].previous_reports.map(r => r.state), [annual(1405), annual(1404)]);
+});
+
+test('opening archive replaces unrelated conversation context', async () => {
+    const {elements, requests, send} = await fixture([
+        {report_state: annual(1403)}, {report_state: annual(1404)},
+    ], [archivePage, archiveSnapshot]);
+    await send('گزارش نخست');
+    await openSaved(elements);
+    await send('همین گزارش را برای سال ۱۴۰۴ بده.');
     assert.deepEqual(requests[1].previous_reports.map(r => r.state), [annual(1405)]);
+    assert.deepEqual(requests[1].previous_questions, [archived.question]);
+});
+
+test('opening archive while memory is disabled is view only', async () => {
+    const {elements, requests, send} = await fixture([{report_state: annual(1404)}], [archivePage, archiveSnapshot]);
+    elements['follow-up'].checked = false;
+    await elements['follow-up'].fire('change');
+    await openSaved(elements);
+    assert.match(elements['saved-status'].textContent, /فقط برای مشاهده/);
+    await send('گزارش مستقل');
+    assert.deepEqual(requests[0].previous_reports, []);
+});
+
+test('new conversation clears restored context without deleting archive', async () => {
+    const {elements, requests, send} = await fixture([{report_state: annual(1404)}], [archivePage, archiveSnapshot]);
+    await openSaved(elements);
+    await elements.clear.fire('click');
+    await send('گزارش مستقل');
+    assert.deepEqual(requests[0].previous_reports, []);
+    assert.equal(elements['saved-reports'].children.length, 1);
+});
+
+test('changing API key clears restored context and archive list', async () => {
+    const {elements, requests, send} = await fixture([{report_state: annual(1404)}], [archivePage, archiveSnapshot]);
+    await openSaved(elements);
+    elements.key.value = 'new-test-key';
+    await elements.key.fire('input');
+    await send('گزارش مستقل');
+    assert.deepEqual(requests[0].previous_reports, []);
+    assert.equal(elements['saved-reports'].children.length, 0);
+});
+
+test('legacy snapshot without structured state gives explicit warning, not invented state', async () => {
+    const {elements, requests, send} = await fixture([{status: 'needs_clarification'}], [
+        archivePage, {...archiveSnapshot, report: {...archiveSnapshot.report, report_state: null}},
+    ]);
+    await openSaved(elements);
+    assert.match(elements['saved-status'].textContent, /پارامتر ساختاریافته ندارد/);
+    await send('همین گزارش را برای سال ۱۴۰۴ بده.');
+    assert.deepEqual(requests[0].previous_reports, [{question: archived.question, title: archived.title}]);
 });
