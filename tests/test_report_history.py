@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -100,10 +101,14 @@ class ReportHistoryTests(unittest.TestCase):
     def test_existing_archive_is_migrated_without_losing_snapshot(self):
         import sqlite3
         self.path.parent.mkdir(parents=True)
-        with sqlite3.connect(self.path) as conn:
+        # A connection's context manager commits/rolls back but does not close it.
+        # Close explicitly before accessing the migrated archive or removing it on Windows.
+        with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute("CREATE TABLE reports (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, question TEXT NOT NULL, title TEXT NOT NULL, row_count INTEGER NOT NULL, snapshot TEXT NOT NULL)")
             conn.execute("INSERT INTO reports(created_at, question, title, row_count, snapshot) VALUES (?, ?, ?, ?, ?)",
                          ("2026-12-17T17:00:00+00:00", "فروش سال ۱۴۰۵", sample()["title"], 1, json.dumps(sample())))
+        with self.assertRaises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
         saved = self.store.get(1)
         self.assertEqual(saved["report"], sample())
         self.assertFalse(saved["favorite"])
