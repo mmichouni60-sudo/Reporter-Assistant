@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field, StrictBool, ValidationError
 from typing import Literal
 from app.assistant_engine import ask as ask_ai
 from app.schema_catalog import discover as discover_schema
+from app.data_freshness import watermark_cache
+from app.management_dashboard import load_dashboard, DashboardPeriodError
 from decimal import Decimal
 from pathlib import Path
 from fastapi.responses import FileResponse
@@ -135,7 +137,24 @@ def monthly_sales(year: int = Query(..., ge=1300, le=1600), x_api_key: str = Hea
 
 @app.get("/dashboard", include_in_schema=False)
 def dashboard():
-    return FileResponse(Path(__file__).with_name("dashboard.html"), media_type="text/html")
+    return FileResponse(Path(__file__).with_name("ui") / "dashboard.html", media_type="text/html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/reports/dashboard")
+def management_dashboard(year: int | None = Query(None, ge=1300, le=1600),
+                         x_api_key: str = Header(default="")):
+    authorize(x_api_key)
+    freshness = watermark_cache.get(connect)
+    if freshness["watermark_status"] != "available":
+        raise HTTPException(503, "تاریخ آخرین فروش مشخص نیست؛ داشبورد قابل محاسبه نیست.")
+    try:
+        result = load_dashboard(connect, freshness, year)
+    except DashboardPeriodError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        logging.getLogger("uvicorn.error").warning("Management dashboard failed: %s", type(exc).__name__)
+        raise HTTPException(503, "دریافت داشبورد فروش ناموفق بود. دوباره تلاش کنید.") from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 class AssistantQuestion(BaseModel):
     question: str = Field(min_length=5, max_length=1000)

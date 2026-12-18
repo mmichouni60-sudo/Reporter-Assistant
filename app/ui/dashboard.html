@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>داشبورد مدیریتی | دستیار گزارش‌ساز</title>
+<link rel="stylesheet" href="/ui-assets/css/layout.css?v=20261218-view1">
+<link rel="stylesheet" href="/ui-assets/css/dashboard.css?v=20261218-dashboard1">
+</head>
+<body class="dashboard-page">
+<aside><h2>Reporter AI</h2><nav><a href="/assistant">گفت‌وگوی هوشمند</a><a href="/dashboard" aria-current="page">داشبورد مدیریتی</a></nav></aside>
+<main class="dashboard">
+<header class="dashboard-heading"><div><h1>داشبورد مدیریتی فروش</h1><p>فروش تأییدشده، پس از کسر مرجوعی · مبالغ به ریال</p></div><button type="button" id="dashboard-print" hidden>چاپ / ذخیره PDF</button></header>
+<form id="dashboard-load" class="dashboard-filters">
+<label>سال شمسی<input id="dashboard-year" type="number" min="1300" max="1600" placeholder="آخرین سال دارای فروش"></label>
+<label>کلید API<input id="dashboard-key" type="password" autocomplete="off" placeholder="APP_API_KEY" required></label>
+<button id="dashboard-submit" type="submit">دریافت داشبورد</button>
+</form>
+<p id="dashboard-message" role="status">برای مشاهده شاخص‌ها، کلید API را وارد کنید. سال خالی یعنی آخرین سال دارای فروش.</p>
+<div id="dashboard-result" hidden>
+<div class="period-banner">
+<div><strong id="dashboard-period"></strong><p id="dashboard-comparison"></p></div>
+<p id="dashboard-freshness"></p>
+</div>
+<div class="dashboard-scope"><label>گروه کالا<select id="dashboard-group"><option value="">همه گروه‌ها</option></select></label><p id="dashboard-scope-label"></p></div>
+<div id="dashboard-kpis" class="dashboard-kpis"></div>
+<section class="dashboard-panel">
+<div class="panel-heading"><div><h2>روند ماهانه فروش خالص</h2><p>مقایسه ماه‌های متناظر در بازه‌های بالا؛ ماه پایانی ممکن است ناقص باشد.</p></div><button id="dashboard-monthly-export" type="button">خروجی Excel ماهانه</button></div>
+<div id="dashboard-monthly-chart"></div><div id="dashboard-monthly-table"></div>
+</section>
+<section class="dashboard-panel">
+<div class="panel-heading"><div><h2>عملکرد گروه‌های کالا</h2><p>گروه‌های موجود در هر دو دوره؛ جدول شامل همه گروه‌های دریافت‌شده است.</p></div><button id="dashboard-groups-export" type="button">خروجی Excel گروه‌ها</button></div>
+<div class="dashboard-group-controls"><label>مرتب‌سازی<select id="dashboard-sort"><option value="current">فروش دوره جاری</option><option value="previous">فروش دوره قبل</option><option value="change_amount">تغییر مبلغ فروش</option><option value="growth_percent">درصد رشد</option></select></label><label>جهت<select id="dashboard-direction"><option value="desc">نزولی</option><option value="asc">صعودی</option></select></label></div>
+<div id="dashboard-group-chart"></div><div id="dashboard-group-table"></div>
+<p class="dashboard-note">— یعنی داده ثبت‌شده موجود نیست یا مبنای مقایسه معتبر نیست. درصد رشد برای فروش خالص دوره قبل بزرگ‌تر از صفر و وجود ردیف در هر دو دوره محاسبه می‌شود.</p>
+</section>
+</div>
+</main>
+<script type="module" src="/ui-assets/js/dashboard.js?v=20261218-dashboard1"></script>
+</body></html>
