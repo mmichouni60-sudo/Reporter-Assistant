@@ -3,7 +3,7 @@ import {ask} from './api.js?v=20261217-memory2';
 import {node, table} from './tables.js';
 import {chart} from './charts.js';
 import {showFreshness} from './freshness.js';
-import {createHistoryPanel, savedDate} from './history.js?v=20261218-history2';
+import {createHistoryPanel, savedDate} from './history.js?v=20261218-favorites1';
 
 const el = id => document.getElementById(id);
 const followUp = el('follow-up');
@@ -119,10 +119,10 @@ const archive = createHistoryPanel(() => el('key').value, (snapshot, key) => {
         reports = [contextEntry(snapshot.question, snapshot.report)];
         updateMemoryStatus();
         el('status').textContent = snapshot.report.report_state
-            ? 'گزارش ذخیره‌شده مبنای سؤال مرتبط بعدی است.'
+            ? (snapshot.created_at ? 'گزارش ذخیره‌شده مبنای سؤال مرتبط بعدی است.' : 'گزارش دوباره اجرا شد و مبنای سؤال مرتبط بعدی است.')
             : 'این گزارش پارامتر ساختاریافته ندارد؛ برای ادامه دقیق، گزارش اصلی را دوباره اجرا کنید.';
     } else {
-        el('status').textContent = 'گزارش فقط برای مشاهده باز شد؛ حافظه مکالمه غیرفعال است.';
+        el('status').textContent = snapshot.created_at ? 'گزارش فقط برای مشاهده باز شد؛ حافظه مکالمه غیرفعال است.' : 'گزارش دوباره اجرا شد؛ حافظه مکالمه غیرفعال است.';
     }
     article.scrollIntoView({behavior: 'smooth'});
     return el('status').textContent;

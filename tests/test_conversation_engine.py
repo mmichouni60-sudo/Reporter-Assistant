@@ -36,3 +36,23 @@ class ConversationEngineTests(TestCase):
         self.assertIn("Growth_Percent DESC", response["sql"])
         self.assertIsNone(response["planning_model"])
         cursor.fetchmany.assert_called_once_with(11)
+
+    def test_replay_uses_fixed_bounds_without_interpreting_question_or_calling_model(self):
+        state = ReportState(mode="annual", bounds=(14050101, 14050922), dimension="گروه کالا")
+        factory = MagicMock()
+        cursor = factory.return_value.__enter__.return_value.cursor.return_value
+        cursor.execute.return_value = cursor
+        cursor.fetchall.side_effect = [[(14050101, 20260321)], [(14050922, 20261213)]]
+        cursor.description = [("Hierarch1",), ("Net_Sales_IRR",)]
+        cursor.fetchmany.return_value = [("ابزار", 123)]
+        with patch("app.assistant_engine.watermark_cache.get", return_value={
+            "watermark_status": "available", "latest_confirmed_sales_date_key": 20261214,
+            "completeness_verified": False,
+        }), patch("app.assistant_engine.OpenAI") as model, patch("app.assistant_engine.relative_intent") as relative:
+            response = ask("همین گزارش را برای سال ۱۴۰۴ بده.", factory, replay_state=state)
+        model.assert_not_called()
+        relative.assert_not_called()
+        self.assertEqual(response["status"], "ok")
+        self.assertEqual(response["report_state"]["bounds"], [14050101, 14050922])
+        self.assertIn("14050922", response["sql"])
+        self.assertNotIn("14050923", response["sql"])

@@ -1,4 +1,4 @@
-from app.conversation import context_payload
+from app.conversation import context_payload, ReportState
 """Constrained natural-language SQL reporting MVP.
 
 Only the question and the curated semantic schema are sent to the cloud.
@@ -268,13 +268,15 @@ def conversation_input(question, previous_questions=(), previous_reports=()):
     return json.dumps({'previous_user_questions': list(previous_questions), 'current_question': question, **({'previous_reports': context_payload(previous_reports)} if previous_reports else {})}, ensure_ascii=False)
 
 
-def ask(question: str, connection_factory, previous_questions=(), previous_reports=()):
-    intent = relative_intent(question)
+def ask(question: str, connection_factory, previous_questions=(), previous_reports=(), *, replay_state=None):
+    # Replay is server-selected, validated structured state; never execute stored SQL.
+    intent = None if replay_state is not None else relative_intent(question)
     periods = None
     freshness = None
     state = None
     try:
-        contextual = None if intent else conversation_intent(question, previous_reports)
+        contextual = (("fixed", ReportState.model_validate(replay_state)) if replay_state is not None
+                      else None if intent else conversation_intent(question, previous_reports))
     except ConversationClarification as exc:
         return {"status": "needs_clarification", "message": str(exc)}
     if intent or contextual:

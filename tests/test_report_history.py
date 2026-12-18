@@ -96,3 +96,51 @@ class ReportHistoryTests(unittest.TestCase):
     def test_configured_path(self):
         with patch.dict(os.environ, {"REPORT_HISTORY_DB": str(self.path)}):
             self.assertEqual(history_store().path, self.path)
+
+    def test_existing_archive_is_migrated_without_losing_snapshot(self):
+        import sqlite3
+        self.path.parent.mkdir(parents=True)
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("CREATE TABLE reports (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, question TEXT NOT NULL, title TEXT NOT NULL, row_count INTEGER NOT NULL, snapshot TEXT NOT NULL)")
+            conn.execute("INSERT INTO reports(created_at, question, title, row_count, snapshot) VALUES (?, ?, ?, ?, ?)",
+                         ("2026-12-17T17:00:00+00:00", "فروش سال ۱۴۰۵", sample()["title"], 1, json.dumps(sample())))
+        saved = self.store.get(1)
+        self.assertEqual(saved["report"], sample())
+        self.assertFalse(saved["favorite"])
+        self.assertTrue(saved["can_rerun"])
+        self.assertEqual(saved["usage_count"], 0)
+        self.assertTrue(self.store.set_favorite(1, True))
+        self.assertTrue(ReportHistory(self.path).get(1)["favorite"])
+
+    def test_favorite_is_idempotent_and_filters_with_pagination(self):
+        ids = [self.store.save("گزارش شماره " + str(i), sample())["id"] for i in range(3)]
+        self.assertTrue(self.store.set_favorite(ids[0], True))
+        self.assertTrue(self.store.set_favorite(ids[0], True))
+        self.assertTrue(self.store.set_favorite(ids[2], True))
+        first = self.store.list(1, view="favorites")
+        self.assertEqual(first["items"][0]["id"], ids[2])
+        self.assertEqual(self.store.list(1, first["next_before_id"], "favorites")["items"][0]["id"], ids[0])
+        self.assertTrue(self.store.set_favorite(ids[2], False))
+        self.assertEqual([r["id"] for r in self.store.list(view="favorites")["items"]], [ids[0]])
+        self.assertFalse(self.store.set_favorite(999, True))
+
+    def test_popularity_counts_open_and_successful_replay_only(self):
+        first = self.store.save("فروش سال ۱۴۰۵", sample())["id"]
+        second = self.store.save("فروش سال ۱۴۰۴", {**sample(), "report_state": None})["id"]
+        self.assertEqual(self.store.list(view="popular")["items"], [])
+        self.store.get(first)
+        self.store.set_favorite(first, True)
+        self.assertEqual(self.store.get(first)["usage_count"], 0)
+        self.assertFalse(self.store.get(second)["can_rerun"])
+        self.assertEqual(self.store.open(first)["usage_count"], 1)
+        self.assertTrue(self.store.record_rerun(first))
+        self.assertEqual(self.store.open(second)["usage_count"], 1)
+        self.assertEqual([r["id"] for r in self.store.list(view="popular")["items"]], [first, second])
+        self.assertEqual(self.store.get(first)["rerun"], 1)
+        self.assertIsNone(self.store.open(999))
+        self.assertFalse(self.store.record_rerun(999))
+        self.assertTrue(self.store.delete(first))
+        self.assertEqual(self.store.list(view="favorites")["items"], [])
+        self.assertEqual([r["id"] for r in self.store.list(view="popular")["items"]], [second])
+        with self.assertRaises(ValueError):
+            self.store.list(25, second, "popular")

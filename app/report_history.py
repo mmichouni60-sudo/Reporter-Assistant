@@ -33,6 +33,7 @@ class ReportHistory:
             os.close(fd)
         with closing(sqlite3.connect(self.path, timeout=5)) as conn:
             conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS reports (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -41,6 +42,15 @@ class ReportHistory:
                     title TEXT NOT NULL,
                     row_count INTEGER NOT NULL,
                     snapshot TEXT NOT NULL
+                )
+            """)
+            # Additive migration: the original reports table is left untouched.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS report_usage (
+                    report_id INTEGER PRIMARY KEY REFERENCES reports(id) ON DELETE CASCADE,
+                    favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)),
+                    opened INTEGER NOT NULL DEFAULT 0,
+                    rerun INTEGER NOT NULL DEFAULT 0
                 )
             """)
             with conn:
@@ -68,29 +78,85 @@ class ReportHistory:
             report_id = cursor.lastrowid
         return {"id": report_id, "created_at": created_at}
 
-    def list(self, limit=25, before_id=None):
+    @staticmethod
+    def _meta(row):
+        return {**dict(row), "favorite": bool(row["favorite"]), "can_rerun": bool(row["can_rerun"])}
+
+    _META_SQL = """
+        r.id, r.created_at, r.question, r.title, r.row_count,
+        COALESCE(u.favorite, 0) AS favorite,
+        COALESCE(u.opened, 0) AS opened,
+        COALESCE(u.rerun, 0) AS rerun,
+        COALESCE(u.opened, 0) + COALESCE(u.rerun, 0) AS usage_count,
+        CASE WHEN json_type(r.snapshot, '$.report_state') = 'object' THEN 1 ELSE 0 END AS can_rerun
+    """
+    _JOIN_SQL = " FROM reports r LEFT JOIN report_usage u ON u.report_id = r.id"
+
+    def list(self, limit=25, before_id=None, view="all"):
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("Invalid page size")
         if before_id is not None and (type(before_id) is not int or not 1 <= before_id <= 2**63 - 1):
             raise ValueError("Invalid page cursor")
+        if view not in ("all", "favorites", "popular") or (view == "popular" and before_id is not None):
+            raise ValueError("Invalid history view or cursor")
+        predicates, params = [], []
+        if view == "favorites":
+            predicates.append("u.favorite = 1")
+        elif view == "popular":
+            predicates.append("COALESCE(u.opened, 0) + COALESCE(u.rerun, 0) > 0")
+        if before_id is not None:
+            predicates.append("r.id < ?")
+            params.append(before_id)
+        where = " WHERE " + " AND ".join(predicates) if predicates else ""
+        order = "usage_count DESC, r.id DESC" if view == "popular" else "r.id DESC"
         with self._connection() as conn:
-            columns = "SELECT id, created_at, question, title, row_count FROM reports"
-            if before_id is None:
-                rows = conn.execute(columns + " ORDER BY id DESC LIMIT ?", (limit + 1,)).fetchall()
-            else:
-                rows = conn.execute(columns + " WHERE id < ? ORDER BY id DESC LIMIT ?", (before_id, limit + 1)).fetchall()
-        items = [dict(row) for row in rows[:limit]]
-        return {"items": items, "next_before_id": items[-1]["id"] if len(rows) > limit else None}
+            rows = conn.execute("SELECT " + self._META_SQL + self._JOIN_SQL + where +
+                                " ORDER BY " + order + " LIMIT ?", (*params, limit + 1)).fetchall()
+        items = [self._meta(row) for row in rows[:limit]]
+        return {"items": items, "next_before_id": items[-1]["id"] if view != "popular" and len(rows) > limit else None}
+
+    def _get(self, conn, report_id):
+        row = conn.execute("SELECT " + self._META_SQL + ", r.snapshot" + self._JOIN_SQL +
+                           " WHERE r.id = ?", (report_id,)).fetchone()
+        if row is None:
+            return None
+        result = self._meta(row)
+        result["report"] = json.loads(result.pop("snapshot"))
+        return result
 
     def get(self, report_id):
         with self._connection() as conn:
-            row = conn.execute(
-                "SELECT id, created_at, question, snapshot FROM reports WHERE id = ?", (report_id,)
-            ).fetchone()
-        if row is None:
-            return None
-        return {"id": row["id"], "created_at": row["created_at"], "question": row["question"],
-                "report": json.loads(row["snapshot"])}
+            return self._get(conn, report_id)
+
+    def set_favorite(self, report_id, favorite):
+        if type(favorite) is not bool:
+            raise ValueError("Favorite must be boolean")
+        with self._connection() as conn:
+            cursor = conn.execute("""
+                INSERT INTO report_usage(report_id, favorite)
+                SELECT id, ? FROM reports WHERE id = ?
+                ON CONFLICT(report_id) DO UPDATE SET favorite = excluded.favorite
+                """, (int(favorite), report_id))
+            return cursor.rowcount == 1
+
+    def open(self, report_id):
+        """Count an explicit user open (GET remains read-only)."""
+        with self._connection() as conn:
+            conn.execute("""
+                INSERT INTO report_usage(report_id, opened)
+                SELECT id, 1 FROM reports WHERE id = ?
+                ON CONFLICT(report_id) DO UPDATE SET opened = opened + 1
+                """, (report_id,))
+            return self._get(conn, report_id)
+
+    def record_rerun(self, report_id):
+        with self._connection() as conn:
+            cursor = conn.execute("""
+                INSERT INTO report_usage(report_id, rerun)
+                SELECT id, 1 FROM reports WHERE id = ?
+                ON CONFLICT(report_id) DO UPDATE SET rerun = rerun + 1
+                """, (report_id,))
+            return cursor.rowcount == 1
 
     def delete(self, report_id):
         with self._connection() as conn:

@@ -1,4 +1,4 @@
-from app.conversation import ReportContext
+from app.conversation import ReportContext, ReportState
 from app.report_history import history_store
 from fastapi.encoders import jsonable_encoder
 from fastapi import Path as ApiPath
@@ -8,7 +8,8 @@ import os
 import pyodbc
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool, ValidationError
+from typing import Literal
 from app.assistant_engine import ask as ask_ai
 from app.schema_catalog import discover as discover_schema
 from decimal import Decimal
@@ -141,21 +142,26 @@ class AssistantQuestion(BaseModel):
     previous_questions: list[str] = Field(default_factory=list, max_length=3)
     previous_reports: list[ReportContext] = Field(default_factory=list, max_length=3)
 
-@app.post("/api/assistant/ask")
-def assistant_ask(payload: AssistantQuestion, x_api_key: str = Header(default="")):
-    authorize(x_api_key)
-    if any(not 5 <= len(q) <= 1000 for q in payload.previous_questions):
-        raise HTTPException(422, 'Invalid conversation context')
-    result = ask_ai(payload.question, connect, previous_questions=payload.previous_questions, previous_reports=payload.previous_reports)
+def archive_result(question, result):
     if result.get("status") == "ok":
         try:
-            saved = history_store().save(payload.question, jsonable_encoder(result))
+            saved = history_store().save(question, jsonable_encoder(result))
             result = {**result, "history_storage": {"status": "saved", **saved}}
         except Exception as exc:
             # Report execution succeeded even if the local archive is unavailable.
             # Do not log report data, file paths, SQL, or credentials.
             logging.getLogger("uvicorn.error").warning("Report history save failed: %s", type(exc).__name__)
             result = {**result, "history_storage": {"status": "unavailable"}}
+    return result
+
+
+@app.post("/api/assistant/ask")
+def assistant_ask(payload: AssistantQuestion, x_api_key: str = Header(default="")):
+    authorize(x_api_key)
+    if any(not 5 <= len(q) <= 1000 for q in payload.previous_questions):
+        raise HTTPException(422, 'Invalid conversation context')
+    result = archive_result(payload.question, ask_ai(payload.question, connect,
+        previous_questions=payload.previous_questions, previous_reports=payload.previous_reports))
     # Safe diagnostic: counts only, never report content or credentials.
     return {**result, "memory_context": {
         "received_questions": len(payload.previous_questions),
@@ -168,10 +174,13 @@ def assistant_ask(payload: AssistantQuestion, x_api_key: str = Header(default=""
 @app.get("/api/reports/history")
 def list_report_history(limit: int = Query(25, ge=1, le=100),
                         before_id: int | None = Query(None, ge=1, le=2**63-1),
+                        view: Literal["all", "favorites", "popular"] = "all",
                         x_api_key: str = Header(default="")):
     authorize(x_api_key)
+    if view == "popular" and before_id is not None:
+        raise HTTPException(422, "Popular reports return a ranked top list without a cursor")
     try:
-        result = history_store().list(limit, before_id)
+        result = history_store().list(limit, before_id, view)
     except Exception as exc:
         logging.getLogger("uvicorn.error").warning("Report history read failed: %s", type(exc).__name__)
         raise HTTPException(503, "تاریخچه گزارش‌ها در دسترس نیست.") from exc
@@ -190,6 +199,63 @@ def get_report_history(report_id: int = ApiPath(ge=1, le=2**63-1),
     if result is None:
         raise HTTPException(404, "گزارش ذخیره‌شده یافت نشد.")
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+class FavoriteChange(BaseModel):
+    favorite: StrictBool
+
+
+@app.put("/api/reports/history/{report_id}/favorite")
+def favorite_report(payload: FavoriteChange, report_id: int = ApiPath(ge=1, le=2**63-1),
+                    x_api_key: str = Header(default="")):
+    authorize(x_api_key)
+    try:
+        updated = history_store().set_favorite(report_id, payload.favorite)
+    except Exception as exc:
+        logging.getLogger("uvicorn.error").warning("Report favorite update failed: %s", type(exc).__name__)
+        raise HTTPException(503, "تغییر وضعیت منتخب ناموفق بود.") from exc
+    if not updated:
+        raise HTTPException(404, "گزارش ذخیره‌شده یافت نشد.")
+    return JSONResponse({"favorite": payload.favorite}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/reports/history/{report_id}/open")
+def open_report(report_id: int = ApiPath(ge=1, le=2**63-1),
+                x_api_key: str = Header(default="")):
+    authorize(x_api_key)
+    try:
+        result = history_store().open(report_id)
+    except Exception as exc:
+        logging.getLogger("uvicorn.error").warning("Report history open failed: %s", type(exc).__name__)
+        raise HTTPException(503, "بازکردن گزارش ذخیره‌شده ناموفق بود.") from exc
+    if result is None:
+        raise HTTPException(404, "گزارش ذخیره‌شده یافت نشد.")
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/reports/history/{report_id}/rerun")
+def rerun_report(report_id: int = ApiPath(ge=1, le=2**63-1),
+                 x_api_key: str = Header(default="")):
+    authorize(x_api_key)
+    try:
+        source = history_store().get(report_id)
+    except Exception as exc:
+        logging.getLogger("uvicorn.error").warning("Report replay read failed: %s", type(exc).__name__)
+        raise HTTPException(503, "گزارش ذخیره‌شده در دسترس نیست.") from exc
+    if source is None:
+        raise HTTPException(404, "گزارش ذخیره‌شده یافت نشد.")
+    try:
+        state = ReportState.model_validate(source["report"].get("report_state"))
+    except ValidationError as exc:
+        raise HTTPException(409, "این گزارش پارامتر ساختاریافته معتبر برای اجرای مجدد ندارد.") from exc
+    result = ask_ai(source["question"], connect, replay_state=state)
+    if result.get("status") == "ok":
+        result = archive_result(source["question"], result)
+        try:
+            history_store().record_rerun(report_id)
+        except Exception as exc:
+            logging.getLogger("uvicorn.error").warning("Report replay count failed: %s", type(exc).__name__)
+    return JSONResponse(jsonable_encoder({"question": source["question"], "report": result}), headers={"Cache-Control": "no-store"})
 
 
 @app.delete("/api/reports/history/{report_id}", status_code=204)

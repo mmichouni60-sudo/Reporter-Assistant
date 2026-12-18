@@ -78,3 +78,54 @@ class ReportHistoryApiTests(TestCase):
     def test_page_validation(self):
         for path in ["/api/reports/history?limit=101", "/api/reports/history?before_id=0", "/api/reports/history/0"]:
             self.assertEqual(self.client.get(path, headers=self.headers).status_code, 422)
+
+    def test_favorite_and_open_require_key_and_update_usage(self):
+        report_id = self.save()
+        path = f"/api/reports/history/{report_id}"
+        for method, suffix, body in [("PUT", "/favorite", {"favorite": True}), ("POST", "/open", None), ("POST", "/rerun", None)]:
+            response = self.client.request(method, path + suffix, json=body)
+            self.assertEqual(response.status_code, 401, response.text)
+        self.assertEqual(self.client.put(path + "/favorite", json={"favorite": "true"}, headers=self.headers).status_code, 422)
+        self.assertEqual(self.client.put(path + "/favorite", json={"favorite": True}, headers=self.headers).json(), {"favorite": True})
+        favorites = self.client.get("/api/reports/history?view=favorites", headers=self.headers).json()["items"]
+        self.assertEqual(favorites[0]["id"], report_id)
+        self.assertEqual(self.client.get(path, headers=self.headers).json()["usage_count"], 0)
+        opened = self.client.post(path + "/open", headers=self.headers)
+        self.assertEqual(opened.status_code, 200, opened.text)
+        self.assertEqual(opened.json()["usage_count"], 1)
+        self.assertEqual(self.client.get("/api/reports/history?view=popular", headers=self.headers).json()["items"][0]["id"], report_id)
+        self.assertEqual(self.client.put(path + "/favorite", json={"favorite": False}, headers=self.headers).json(), {"favorite": False})
+        self.assertEqual(self.client.get("/api/reports/history?view=favorites", headers=self.headers).json()["items"], [])
+
+    def test_rerun_uses_validated_saved_parameters_and_creates_new_snapshot(self):
+        report_id = self.save()
+        updated = {**self.report, "rows": [{"Net_Sales_IRR": "987.65"}]}
+        path = f"/api/reports/history/{report_id}"
+        with patch("app.main.ask_ai", return_value=updated) as ask:
+            response = self.client.post(path + "/rerun", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        state = ask.call_args.kwargs["replay_state"]
+        self.assertEqual(state.bounds, (14050101, 14050922))
+        self.assertEqual(state.mode, "annual")
+        new_id = response.json()["report"]["history_storage"]["id"]
+        self.assertNotEqual(new_id, report_id)
+        old = self.client.get(path, headers=self.headers).json()
+        self.assertEqual(old["report"]["rows"], self.report["rows"])
+        self.assertEqual(old["usage_count"], 1)
+        self.assertEqual(self.client.get(f"/api/reports/history/{new_id}", headers=self.headers).json()["report"]["rows"], updated["rows"])
+
+    def test_legacy_or_failed_replay_does_not_count_or_execute_arbitrary_sql(self):
+        self.report["report_state"] = None
+        self.report["sql"] = "SELECT stored text"
+        legacy = self.save()
+        with patch("app.main.ask_ai") as ask:
+            response = self.client.post(f"/api/reports/history/{legacy}/rerun", headers=self.headers)
+            self.assertEqual(response.status_code, 409)
+            ask.assert_not_called()
+        self.report["report_state"] = {"mode": "annual", "bounds": [14050101, 14050922]}
+        valid = self.save()
+        with patch("app.main.ask_ai", return_value={"status": "needs_clarification", "message": "بازه نامعتبر"}):
+            result = self.client.post(f"/api/reports/history/{valid}/rerun", headers=self.headers).json()
+            self.assertEqual(result["report"]["status"], "needs_clarification")
+        self.assertEqual(self.client.get(f"/api/reports/history/{valid}", headers=self.headers).json()["usage_count"], 0)
+        self.assertEqual(self.client.get("/api/reports/history?view=popular&before_id=1", headers=self.headers).status_code, 422)

@@ -25,7 +25,7 @@ const annual = year => ({mode: 'annual', bounds: [year * 10000 + 101, year * 100
 const compare = {mode: 'ytd', bounds: [14040101, 14040922, 14050101, 14050922], dimension: 'گروه کالا'};
 
 async function fixture(responses, archiveResponses = []) {
-    const elements = Object.fromEntries(['key', 'question', 'follow-up', 'ask', 'clear', 'send', 'status', 'memory-status', 'history', 'report-nav', 'freshness', 'saved-reports', 'saved-status', 'saved-load', 'saved-more'].map(id => [id, new Element()]));
+    const elements = Object.fromEntries(['key', 'question', 'follow-up', 'ask', 'clear', 'send', 'status', 'memory-status', 'history', 'report-nav', 'freshness', 'saved-reports', 'saved-status', 'saved-load', 'saved-more', 'saved-view'].map(id => [id, new Element()]));
     const requests = [];
     globalThis.document = {
         getElementById: id => elements[id],
@@ -125,7 +125,7 @@ test('legacy server reports missing diagnostic visibly', async () => {
 
 test('HTML loads a versioned entry point with editable memory switch', () => {
     const html = readFileSync(new URL('../../app/ui/assistant.html', import.meta.url), 'utf8');
-    assert.match(html, /assistant\.js\?v=20261218-history2/);
+    assert.match(html, /assistant\.js\?v=20261218-favorites1/);
     assert.match(html, /id="follow-up"[^>]*checked/);
     assert.match(html, /id="memory-status"/);
 });
@@ -207,4 +207,22 @@ test('legacy snapshot without structured state gives explicit warning, not inven
     assert.match(elements['saved-status'].textContent, /پارامتر ساختاریافته ندارد/);
     await send('همین گزارش را برای سال ۱۴۰۴ بده.');
     assert.deepEqual(requests[0].previous_reports, [{question: archived.question, title: archived.title}]);
+});
+
+test('fresh replay result becomes the next related report without treating it as old snapshot', async () => {
+    const replayState = {...annual(1405), dimension: 'کالا'};
+    const replaySource = {...archived, can_rerun: true};
+    const replay = {question: archived.question, report: {
+        status: 'ok', title: 'نتیجه تازه', rows: [], columns: [], report_state: replayState,
+        history_storage: {status: 'saved', id: 456},
+    }};
+    const {elements, requests, send} = await fixture([{report_state: annual(1404)}], [
+        {items: [replaySource], next_before_id: null}, replay,
+        {items: [replaySource], next_before_id: null},
+    ]);
+    await elements['saved-load'].fire('click');
+    await elements['saved-reports'].children[0].children[4].fire('click');
+    assert.match(elements.history.children[0].children[2].textContent, /تاریخچه دائمی ذخیره شد/);
+    await send('همین گزارش را برای سال ۱۴۰۴ بده.');
+    assert.deepEqual(requests[0].previous_reports.map(r => r.state), [replayState]);
 });
