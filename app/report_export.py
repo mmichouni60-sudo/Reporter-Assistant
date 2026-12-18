@@ -15,6 +15,8 @@ class ExportReport(BaseModel):
     data_freshness: dict = Field(default_factory=dict)
     currency: str | None = None
     truncated: bool = False
+    view_description: str | None = Field(default=None, max_length=1000)
+    source_row_count: int | None = Field(default=None, ge=0, le=200)
 
 def put(sheet, row, col, value):
     cell = sheet.cell(row, col)
@@ -73,6 +75,8 @@ def make_xlsx(report: ExportReport):
     info = book.create_sheet("مشخصات")
     info.sheet_view.rightToLeft = True
     entries = [("عنوان", report.title), ("واحد پول", report.currency), ("تعداد ردیف", len(report.rows)), ("محدود شده", report.truncated), ("آخرین فروش", report.data_freshness.get("latest_confirmed_sales_date")), ("قدمت روز", report.data_freshness.get("sales_age_days")), ("ETL", report.data_freshness.get("etl_status")), ("هشدار", report.data_freshness.get("warning"))]
+    if report.view_description is not None:
+        entries.extend([("تعداد ردیف‌های گزارش اولیه", report.source_row_count), ("فیلتر و مرتب‌سازی نمای خروجی", report.view_description)])
     for i, (k, v) in enumerate(entries, 1):
         put(info, i, 1, k)
         put(info, i, 2, v if isinstance(v, (str, int, float, bool)) or v is None else str(v))
@@ -81,3 +85,4 @@ def make_xlsx(report: ExportReport):
     out = BytesIO()
     book.save(out)
     return out.getvalue()
+

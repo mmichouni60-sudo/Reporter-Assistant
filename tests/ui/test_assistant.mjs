@@ -18,6 +18,7 @@ class Element {
     prepend(child) { this.children.unshift(child); }
     replaceChildren(...children) { this.children = children; }
     scrollIntoView() {}
+    setAttribute() {}
     async fire(name) { await this.listeners[name]?.({preventDefault() {}}); }
 }
 let sequence = 0;
@@ -125,7 +126,7 @@ test('legacy server reports missing diagnostic visibly', async () => {
 
 test('HTML loads a versioned entry point with editable memory switch', () => {
     const html = readFileSync(new URL('../../app/ui/assistant.html', import.meta.url), 'utf8');
-    assert.match(html, /assistant\.js\?v=20261218-favorites1/);
+    assert.match(html, /assistant\.js\?v=20261218-view1/);
     assert.match(html, /id="follow-up"[^>]*checked/);
     assert.match(html, /id="memory-status"/);
 });
@@ -225,4 +226,21 @@ test('fresh replay result becomes the next related report without treating it as
     assert.match(elements.history.children[0].children[2].textContent, /تاریخچه دائمی ذخیره شد/);
     await send('همین گزارش را برای سال ۱۴۰۴ بده.');
     assert.deepEqual(requests[0].previous_reports.map(r => r.state), [replayState]);
+});
+
+test('filter on reopened report changes only its display, not follow-up state', async () => {
+    const source = {...archiveSnapshot, report: {...archiveSnapshot.report,
+        columns: ['Product_Group'], rows: [{Product_Group:'ابزار'}, {Product_Group:'تاسیسات'}]}};
+    const {elements, requests, send} = await fixture([{report_state: annual(1404)}], [archivePage, source]);
+    await openSaved(elements);
+    const article = elements.history.children[0];
+    const controls = article.children.find(c => c.className === 'report-view-controls');
+    const search = controls.children[0].children[2].children[1];
+    search.value = 'ابزار';
+    await search.fire('input');
+    const content = article.children.find(c => c.className === 'report-view-content');
+    assert.match(content.children[0].textContent, /۱ از ۲/);
+    assert.equal(source.report.rows.length,2);
+    await send('همین گزارش را برای سال ۱۴۰۴ بده.');
+    assert.deepEqual(requests[0].previous_reports.map(r => r.state), [annual(1405)]);
 });

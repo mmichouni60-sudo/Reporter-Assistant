@@ -1,7 +1,7 @@
-import {exportControls} from './export.js';
+import {exportControls} from './export.js?v=20261218-view1';
 import {ask} from './api.js?v=20261217-memory2';
-import {node, table} from './tables.js';
-import {chart} from './charts.js';
+import {node} from './tables.js';
+import {createReportView} from './view-controls.js?v=20261218-view1';
 import {showFreshness} from './freshness.js';
 import {createHistoryPanel, savedDate} from './history.js?v=20261218-favorites1';
 
@@ -71,15 +71,13 @@ function renderReport(q, r, archivedAt = null) {
             model.className = 'model-info';
             a.append(model);
         }
-        a.append(exportControls(r, () => el('key').value, a));
+        const view = createReportView(r);
+        a.append(exportControls(r, () => el('key').value, a, view.current));
         const fresh = node('p');
         showFreshness(fresh, r.data_freshness);
         a.append(fresh);
         if (!archivedAt) showFreshness(el('freshness'), r.data_freshness);
-        const c = chart(r);
-        if (c) a.append(c);
-        a.append(table(r));
-        if (r.truncated) a.append(node('p', 'نتایج محدود شده‌اند.'));
+        a.append(view.controls, view.content);
         const details = node('details');
         details.append(node('summary', 'مشاهده SQL'), node('pre', r.sql || ''));
         a.append(details);
