@@ -1,5 +1,6 @@
 """Bounded request controls and structured auditing for HTTP APIs."""
 import logging
+import ipaddress
 import os
 import re
 import secrets
@@ -14,6 +15,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 
 from app.audit_log import audit_store, safe_ip
+from app.licensing import runtime_license, LicenseError
 
 ROUTES = (
     ("POST", r"/api/auth/login", "login"), ("POST", r"/api/auth/logout", "logout"),
@@ -177,6 +179,21 @@ class SecurityMiddleware:
             headers = Headers(scope=scope)
             if not host_allowed(headers.get("host", "")):
                 return await reject(400, "میزبان درخواست معتبر نیست.")
+            try:
+                license = await run_in_threadpool(runtime_license)
+            except LicenseError as exc:
+                return await reject(503, str(exc))
+            state["verified_license"] = license
+            if license is None and client is not None and not ipaddress.ip_address(client).is_loopback:
+                return await reject(503, "اجرای شبکه‌ای به لایسنس معتبر نیاز دارد.")
+            if license is not None:
+                if os.getenv("APP_AUTH_MODE", "legacy").strip().lower() != "users":
+                    return await reject(503, "نسخه دارای لایسنس فقط در حالت حساب کاربری اجرا می‌شود.")
+                if client is not None and not ipaddress.ip_address(client).is_loopback and (
+                    scope.get("scheme") != "https" or os.getenv("APP_SESSION_SECURE", "yes").strip().lower() != "yes"
+                    or not os.getenv("APP_ALLOWED_HOSTS", "").strip()
+                ):
+                    return await reject(403, "دسترسی شبکه‌ای فقط با HTTPS، نشست امن و فهرست میزبان‌های مجاز ممکن است.")
             if docs and os.getenv("APP_AUTH_MODE", "legacy").strip().lower() != "legacy":
                 return await reject(404, "یافت نشد.")
             if api:

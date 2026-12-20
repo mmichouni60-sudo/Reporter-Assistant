@@ -74,6 +74,10 @@ $Py = (Resolve-Path '.\.venv\Scripts\python.exe').Path
 نمی‌شود. اگر نصب کاملاً جدید و بدون backup است، پس از تنظیم مسیر کاربران
 با `& $Py -m app.auth_store bootstrap --username admin` مدیر اولیه بسازید.
 
+## ۲.۱. لایسنس امضاشده
+
+قبل از bootstrap در نصب جدید یا اجرای production، مطابق [راهنمای مالک لایسنس](../LICENSE.fa.md)، فایل امضاشده و کلید عمومی مالک را نصب کنید. کلید خصوصی صادرکننده نباید روی سرور باشد.
+
 ## ۳. تنظیمات production و HTTPS
 
 از `.env.example` الگو بگیرید؛ فایل موجود را بی‌دلیل جایگزین نکنید. مقادیر
@@ -82,6 +86,8 @@ DB و مدل معتبر خودتان را حفظ کنید. موارد زیر ر�
 ```dotenv
 APP_AUTH_MODE=users
 APP_SESSION_SECURE=yes
+REPORT_LICENSE_MODE=required
+REPORT_LICENSE_FILE=D:/ReporterData-Recovered/company.license.json
 DB_TRUST_SERVER_CERTIFICATE=no
 APP_ALLOWED_HOSTS=reporter.company.local
 REPORT_DEPLOY_HOSTNAME=reporter.company.local
@@ -114,7 +120,7 @@ CA داخلی دارید ریشه CA باید از مسیر مدیریت مور�
 & $Py -m app.deployment serve
 ```
 
-preflight حالت حساب‌ها، cookie امن، hostname، IP خصوصی مشخص، جفت کلید و
+preflight لایسنس امضاشده، حالت حساب‌ها، cookie امن، hostname، IP خصوصی مشخص، جفت کلید و
 گواهی، سه مسیر مجزای SQLite، مدیر فعال، دسترسی فایل‌ها، نصب وابستگی‌ها،
 ODBC و `SELECT 1` با اتصال DWH رمز‌شده را کنترل می‌کند. اعتبار نام و زنجیره
 گواهی وب در probe و مرورگر ارزیابی می‌شوند. وجود کلید/نام مدل بررسی می‌شود

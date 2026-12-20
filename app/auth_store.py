@@ -11,6 +11,7 @@ import re
 import secrets
 import sqlite3
 import time
+from app.licensing import runtime_license, LicenseError
 
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "data" / "users.sqlite3"
 PASSWORD_ROUNDS = 600_000
@@ -87,9 +88,10 @@ def _principal(row):
 
 
 class AccountStore:
-    def __init__(self, path, clock=time.time):
+    def __init__(self, path, clock=time.time, *, license=None):
         self.path = Path(path)
         self.clock = clock
+        self.license = license
 
     @contextmanager
     def _connection(self, write=False):
@@ -128,6 +130,20 @@ class AccountStore:
     def _public(row):
         return {**_principal(row).public(), "active": bool(row["active"]), "created_at": row["created_at"]}
 
+    @staticmethod
+    def _active_count(conn):
+        return conn.execute("SELECT COUNT(*) FROM users WHERE active=1").fetchone()[0]
+
+    def _check_new_seat(self, conn):
+        # Must run under the same BEGIN IMMEDIATE transaction as create/activation.
+        if self.license and self._active_count(conn) >= self.license.max_active_users:
+            raise AccountConflict("سقف حساب‌های فعال لایسنس تکمیل شده است.")
+
+    def license_status(self):
+        with self._connection() as conn:
+            active = self._active_count(conn)
+            return self.license.public(active) if self.license else {"mode":"development","active_users":active}
+
     def create(self, username, display_name, password, role, *, bootstrap=False):
         username = normalize_username(username)
         display_name = display_name.strip()
@@ -137,6 +153,7 @@ class AccountStore:
         with self._connection(write=True) as conn:
             if bootstrap and (role != "admin" or conn.execute("SELECT 1 FROM users LIMIT 1").fetchone()):
                 raise AccountConflict("حساب اولیه قبلاً ایجاد شده است.")
+            self._check_new_seat(conn)
             user_id = secrets.token_hex(16)
             try:
                 conn.execute("INSERT INTO users(id,username,display_name,password_hash,role,created_at) VALUES (?,?,?,?,?,?)",
@@ -165,6 +182,8 @@ class AccountStore:
                 count = conn.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1").fetchone()[0]
                 if count <= 1:
                     raise AccountConflict("آخرین مدیر فعال را نمی‌توان غیرفعال کرد یا تغییر نقش داد.")
+            if active and not row["active"]:
+                self._check_new_seat(conn)
             changed = row["role"] != role or bool(row["active"]) != active
             conn.execute("UPDATE users SET display_name=?, role=?, active=? WHERE id=?",
                          (display_name, role, int(active), user_id))
@@ -233,7 +252,7 @@ class AccountStore:
 
 def account_store():
     configured = os.getenv("REPORT_USERS_DB", "").strip()
-    return AccountStore(Path(configured).expanduser() if configured else DEFAULT_PATH)
+    return AccountStore(Path(configured).expanduser() if configured else DEFAULT_PATH, license=runtime_license())
 
 
 def main():
@@ -258,8 +277,8 @@ def main():
                 raise ValueError("Active administrator not found.")
             store.reset_password(user["id"],password)
         print("Administrator credentials saved. No password was printed.")
-    except (ValueError, OSError, sqlite3.Error) as exc:
-        parser.exit(1, str(exc)+"\n" if isinstance(exc, ValueError) else "Account storage unavailable.\n")
+    except (ValueError, LicenseError, OSError, sqlite3.Error) as exc:
+        parser.exit(1, str(exc)+"\n" if isinstance(exc, (ValueError, LicenseError)) else "Account storage unavailable.\n")
 
 
 if __name__ == "__main__":

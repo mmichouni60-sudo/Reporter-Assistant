@@ -1,0 +1,16 @@
+[Unit]
+Description=Reporter Assistant verified SQLite backup
+
+[Service]
+Type=oneshot
+User=reporter
+Group=reporter
+WorkingDirectory=/opt/reporter-assistant
+ExecStart=/opt/reporter-assistant/.venv/bin/python -m app.deployment backup --destination /var/backups/reporter-assistant
+TimeoutStartSec=600
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/reporter-assistant /var/backups/reporter-assistant

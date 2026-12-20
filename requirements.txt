@@ -5,3 +5,4 @@ python-dotenv>=1,<2
 openai>=2,<3
 sqlglot>=27,<30
 openpyxl>=3.1,<4
+cryptography>=43,<51

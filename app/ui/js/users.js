@@ -13,6 +13,16 @@ function selectUser(user){
 }
 async function refresh(){
     const result=await accountRequest('/api/users');
+    const summary=el('license-summary');
+    if(summary && result.license){
+        const license=result.license;
+        summary.hidden=false;
+        summary.textContent=license.mode==='licensed'
+            ? 'لایسنس: '+license.customer+' | حساب‌های فعال: '+license.active_users+' از '+license.max_active_users
+                +' | ظرفیت باقی‌مانده: '+license.available_users+' | اعتبار: '+(license.valid_until?license.valid_until+' (میلادی، UTC)':'دائمی')
+                +(license.over_limit?' | بیش از سقف مجاز؛ اجرای گزارش متوقف است.':'')
+            : 'حالت توسعه محلی (بدون لایسنس) | حساب‌های فعال: '+license.active_users;
+    }
     const list=el('users-list');list.replaceChildren();
     for(const user of result.users){
         const tr=node('tr'),edit=node('button','ویرایش');edit.type='button';

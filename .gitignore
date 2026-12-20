@@ -19,3 +19,6 @@ __pycache__/
 /backups/
 /logs/
 *.log
+# Issued licenses may contain customer names and entitlement; keep out of Git.
+license.json
+*.license.json

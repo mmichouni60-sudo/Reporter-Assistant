@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from app.security import guard_principal
+from app.licensing import LicenseError
 from app.auth_store import (
     AccountConflict, AccountNotFound, Principal, SESSION_SECONDS, account_store,
 )
@@ -47,6 +48,8 @@ def session_user(request):
         if user is not None:
             request.state.audit_principal = user
         return user
+    except LicenseError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except (OSError, sqlite3.Error) as exc:
         raise _storage_error(exc) from exc
 
@@ -78,6 +81,10 @@ def require(permission):
         principal = authenticate(request)
         if permission not in PERMISSIONS.get(principal.role, ()):
             raise HTTPException(403, "سطح دسترسی کافی ندارید.")
+        if getattr(request.state, "verified_license", None) is not None and permission in ("assistant","dashboard","export"):
+            usage = _operation(lambda store: store.license_status())
+            if usage.get("over_limit"):
+                raise HTTPException(403, "تعداد حساب‌های فعال بیش از سقف لایسنس است؛ مدیر باید حساب‌ها را کاهش دهد.")
         guard_principal(request, principal)
         return principal
     return dependency
@@ -137,6 +144,8 @@ def _operation(operation):
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    except LicenseError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except (OSError, sqlite3.Error) as exc:
         raise _storage_error(exc) from exc
 
@@ -191,7 +200,7 @@ def change_password(payload: ChangePassword, request: Request, principal: Princi
 
 @router.get("/api/users")
 def list_users(principal: Principal = Depends(require("users"))):
-    return _result({"users": _operation(lambda store: store.list())})
+    return _result(_operation(lambda store: {"users": store.list(), "license": store.license_status()}))
 
 
 @router.post("/api/users", status_code=201)

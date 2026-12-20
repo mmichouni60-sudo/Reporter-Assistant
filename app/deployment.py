@@ -20,6 +20,7 @@ import ssl
 import tempfile
 import time
 from urllib.parse import urlsplit
+from app.licensing import runtime_license, LicenseError
 from urllib.request import build_opener, HTTPSHandler, HTTPRedirectHandler, ProxyHandler
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -235,6 +236,10 @@ def production_config(env):
 
 def preflight(env, check_dwh=True):
     config = production_config(env)
+    try:
+        license = runtime_license(env, required=True)
+    except LicenseError as exc:
+        raise DeploymentError(str(exc)) from exc
     paths = data_paths(env)
     for name, path in paths.items():
         if path.is_file():
@@ -266,6 +271,10 @@ def preflight(env, check_dwh=True):
         raise
     except Exception as exc:
         raise DeploymentError("Application dependencies or encrypted DWH connection unavailable (" + type(exc).__name__ + ").") from exc
+    with closing(_ro(paths["users.sqlite3"])) as db:
+        active_count = db.execute("SELECT COUNT(*) FROM users WHERE active=1").fetchone()[0]
+    if active_count > license.max_active_users:
+        print("Warning: active accounts exceed license; report access restricted until corrected.", flush=True)
     return config
 
 
@@ -340,7 +349,7 @@ def main():
     try:
         if args.action in ("serve", "check"):
             config = preflight(os.environ)
-            print("Preflight passed: users mode, TLS key pair, SQLite, dependencies, encrypted DWH probe.", flush=True)
+            print("Preflight passed: signed license, users mode, TLS key pair, SQLite, dependencies, encrypted DWH probe.", flush=True)
             if args.action == "serve":
                 serve(config)
         elif args.action == "backup":
