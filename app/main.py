@@ -22,11 +22,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from app.access_control import auth_mode, session_user, require, PERMISSIONS, router as access_router
 from app.auth_store import Principal
+from app.audit_log import audit_store, ACTIONS, OUTCOMES
+from app.security import SecurityMiddleware, report_outcome
 from html import escape
 
 load_dotenv()
 app = FastAPI(title="Reporter Assistant", version="0.1.0")
 app.include_router(access_router)
+app.add_middleware(SecurityMiddleware)
 
 
 @app.exception_handler(RequestValidationError)
@@ -185,11 +188,13 @@ def archive_result(question, result, principal):
 
 
 @app.post("/api/assistant/ask")
-def assistant_ask(payload: AssistantQuestion, principal: Principal = Depends(require("assistant"))):
+def assistant_ask(payload: AssistantQuestion, request: Request, principal: Principal = Depends(require("assistant"))):
     if any(not 5 <= len(q) <= 1000 for q in payload.previous_questions):
         raise HTTPException(422, 'Invalid conversation context')
     result = archive_result(payload.question, ask_ai(payload.question, connect,
         previous_questions=payload.previous_questions, previous_reports=payload.previous_reports), principal)
+    report_outcome(request, result)
+    request.state.audit_target = result.get("history_storage", {}).get("id")
     # Safe diagnostic: counts only, never report content or credentials.
     return {**result, "memory_context": {
         "received_questions": len(payload.previous_questions),
@@ -258,7 +263,7 @@ def open_report(report_id: int = ApiPath(ge=1, le=2**63-1),
 
 
 @app.post("/api/reports/history/{report_id}/rerun")
-def rerun_report(report_id: int = ApiPath(ge=1, le=2**63-1),
+def rerun_report(request: Request, report_id: int = ApiPath(ge=1, le=2**63-1),
                  principal: Principal = Depends(require("assistant"))):
     try:
         source = scoped_history(principal).get(report_id)
@@ -278,6 +283,7 @@ def rerun_report(report_id: int = ApiPath(ge=1, le=2**63-1),
             scoped_history(principal).record_rerun(report_id)
         except Exception as exc:
             logging.getLogger("uvicorn.error").warning("Report replay count failed: %s", type(exc).__name__)
+    report_outcome(request, result)
     return JSONResponse(jsonable_encoder({"question": source["question"], "report": result}), headers={"Cache-Control": "no-store"})
 
 
@@ -314,7 +320,7 @@ def app_page(request, filename, permission):
     mode = auth_mode()
     headers = {"Cache-Control": "no-store"}
     if mode == "legacy":
-        if permission in ("users", "account"):
+        if permission in ("users", "account", "audit"):
             return RedirectResponse("/assistant", status_code=303, headers=headers)
         return FileResponse(UI_DIR / filename, media_type="text/html", headers=headers)
     user = session_user(request)
@@ -356,3 +362,24 @@ from app.report_export import ExportReport, make_xlsx
 @app.post("/api/reports/export/xlsx")
 def export_xlsx(report: ExportReport, principal: Principal = Depends(require("export"))):
     return Response(make_xlsx(report), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="report.xlsx"', "Cache-Control": "no-store"})
+
+@app.get("/audit", include_in_schema=False)
+def audit_page(request: Request):
+    return app_page(request, "audit.html", "audit")
+
+
+@app.get("/api/audit")
+def audit_events(limit: int = Query(50, ge=1, le=100),
+                 before_id: int | None = Query(None, ge=1, le=2**63-1),
+                 action: str | None = Query(None, max_length=32),
+                 outcome: str | None = Query(None, max_length=32),
+                 username: str | None = Query(None, max_length=64, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{2,63}$"),
+                 principal: Principal = Depends(require("audit"))):
+    if (action is not None and action not in ACTIONS) or (outcome is not None and outcome not in OUTCOMES):
+        raise HTTPException(422, "فیلتر رویداد معتبر نیست.")
+    try:
+        return audit_store().list(limit=limit, before_id=before_id, action=action,
+                                  outcome=outcome, username=username.lower() if username else None)
+    except Exception as exc:
+        logging.getLogger("uvicorn.error").error("Audit read failed: %s", type(exc).__name__)
+        raise HTTPException(503, "تاریخچه رویدادها در دسترس نیست.") from exc

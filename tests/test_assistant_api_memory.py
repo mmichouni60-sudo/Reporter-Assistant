@@ -7,10 +7,19 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.security import RateLimiter
 
 
 class AssistantApiMemoryTests(TestCase):
     def setUp(self):
+        limiter = patch("app.security.rate_limiter", RateLimiter())
+        limiter.start()
+        self.addCleanup(limiter.stop)
+        audit_temp = TemporaryDirectory()
+        self.addCleanup(audit_temp.cleanup)
+        audit_env = patch.dict("os.environ", {"REPORT_AUDIT_DB": str(Path(audit_temp.name)/"audit.sqlite3"), "APP_ALLOWED_HOSTS": "testserver"})
+        audit_env.start()
+        self.addCleanup(audit_env.stop)
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         archive = patch.dict("os.environ", {"APP_AUTH_MODE": "legacy", "REPORT_HISTORY_DB": str(Path(temp.name) / "history.sqlite3")})

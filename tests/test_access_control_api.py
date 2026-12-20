@@ -6,6 +6,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from app.auth_store import account_store
 from app.main import app
+from app.security import RateLimiter
 from app.report_history import history_store
 
 PASSWORD="a-long-test-password"
@@ -17,6 +18,14 @@ REPORT={"status":"ok","title":"نتیجه","chart":"table","columns":["value"],"
 
 class AccessControlApiTests(TestCase):
     def setUp(self):
+        limiter = patch("app.security.rate_limiter", RateLimiter())
+        limiter.start()
+        self.addCleanup(limiter.stop)
+        audit_temp = TemporaryDirectory()
+        self.addCleanup(audit_temp.cleanup)
+        audit_env = patch.dict("os.environ", {"REPORT_AUDIT_DB": str(Path(audit_temp.name)/"audit.sqlite3"), "APP_ALLOWED_HOSTS": "testserver"})
+        audit_env.start()
+        self.addCleanup(audit_env.stop)
         temp=TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         env=patch.dict("os.environ",{"APP_AUTH_MODE":"users","APP_API_KEY":"old-key","APP_SESSION_SECURE":"no",

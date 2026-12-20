@@ -5,10 +5,19 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from app.main import app
+from app.security import RateLimiter
 
 
 class ReportHistoryApiTests(TestCase):
     def setUp(self):
+        limiter = patch("app.security.rate_limiter", RateLimiter())
+        limiter.start()
+        self.addCleanup(limiter.stop)
+        audit_temp = TemporaryDirectory()
+        self.addCleanup(audit_temp.cleanup)
+        audit_env = patch.dict("os.environ", {"REPORT_AUDIT_DB": str(Path(audit_temp.name)/"audit.sqlite3"), "APP_ALLOWED_HOSTS": "testserver"})
+        audit_env.start()
+        self.addCleanup(audit_env.stop)
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         env = patch.dict("os.environ", {

@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from app.security import guard_principal
 from app.auth_store import (
     AccountConflict, AccountNotFound, Principal, SESSION_SECONDS, account_store,
 )
@@ -14,7 +15,7 @@ from app.auth_store import (
 COOKIE = "reporter_session"
 REQUEST_HEADER = "x-reporter-request"
 PERMISSIONS = {
-    "admin": frozenset({"assistant", "dashboard", "export", "diagnostics", "users", "account"}),
+    "admin": frozenset({"assistant", "dashboard", "export", "diagnostics", "users", "account", "audit"}),
     "analyst": frozenset({"assistant", "dashboard", "export", "account"}),
     "viewer": frozenset({"dashboard", "export", "account"}),
     "legacy": frozenset({"assistant", "dashboard", "export", "diagnostics"}),
@@ -42,7 +43,10 @@ def session_user(request):
     if auth_mode() != "users":
         return None
     try:
-        return account_store().resolve(request.cookies.get(COOKIE))
+        user = account_store().resolve(request.cookies.get(COOKIE))
+        if user is not None:
+            request.state.audit_principal = user
+        return user
     except (OSError, sqlite3.Error) as exc:
         raise _storage_error(exc) from exc
 
@@ -60,6 +64,7 @@ def authenticate(request):
         supplied = request.headers.get("x-api-key", "")
         if not configured or not hmac.compare_digest(configured.encode("utf-8"), supplied.encode("utf-8")):
             raise HTTPException(401, "Unauthorized")
+        request.state.audit_principal = LEGACY
         return LEGACY
     user = session_user(request)
     if user is None:
@@ -73,6 +78,7 @@ def require(permission):
         principal = authenticate(request)
         if permission not in PERMISSIONS.get(principal.role, ()):
             raise HTTPException(403, "سطح دسترسی کافی ندارید.")
+        guard_principal(request, principal)
         return principal
     return dependency
 
@@ -146,6 +152,7 @@ def login(payload: Login, request: Request):
     if login_result is None:
         raise HTTPException(401, "نام کاربری یا رمز عبور معتبر نیست یا ورود موقتاً محدود شده است.")
     token, user = login_result
+    request.state.audit_principal = user
     old_token = request.cookies.get(COOKIE)
     if old_token:
         _operation(lambda store: store.logout(old_token))
@@ -169,6 +176,7 @@ def session(request: Request):
 def logout(request: Request):
     _users_mode()
     protect_mutation(request)
+    session_user(request)
     _operation(lambda store: store.logout(request.cookies.get(COOKIE)))
     return _clear_cookie(_result({"status": "ok"}))
 
@@ -187,8 +195,10 @@ def list_users(principal: Principal = Depends(require("users"))):
 
 
 @router.post("/api/users", status_code=201)
-def create_user(payload: NewUser, principal: Principal = Depends(require("users"))):
-    return _result(_operation(lambda store: store.create(payload.username, payload.display_name, payload.password, payload.role)), 201)
+def create_user(payload: NewUser, request: Request, principal: Principal = Depends(require("users"))):
+    user = _operation(lambda store: store.create(payload.username, payload.display_name, payload.password, payload.role))
+    request.state.audit_target = user["id"]
+    return _result(user, 201)
 
 
 @router.put("/api/users/{user_id}")

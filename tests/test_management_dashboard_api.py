@@ -1,13 +1,24 @@
+from tempfile import TemporaryDirectory
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.security import RateLimiter
 from app.management_dashboard import DashboardPeriodError
 
 
 class ManagementDashboardApiTests(TestCase):
     def setUp(self):
+        limiter = patch("app.security.rate_limiter", RateLimiter())
+        limiter.start()
+        self.addCleanup(limiter.stop)
+        audit_temp = TemporaryDirectory()
+        self.addCleanup(audit_temp.cleanup)
+        audit_env = patch.dict("os.environ", {"REPORT_AUDIT_DB": str(Path(audit_temp.name)/"audit.sqlite3"), "APP_ALLOWED_HOSTS": "testserver"})
+        audit_env.start()
+        self.addCleanup(audit_env.stop)
         self.client=TestClient(app)
         env=patch.dict("os.environ",{"APP_API_KEY":"test-key","APP_AUTH_MODE":"legacy"})
         env.start()
