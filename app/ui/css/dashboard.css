@@ -27,3 +27,8 @@
 .dashboard-panel .chart-legend{font-size:12px}
 @media(max-width:700px){.dashboard{padding:14px}.dashboard-kpis{grid-template-columns:repeat(auto-fit,minmax(155px,1fr))}.dashboard-panel{padding:12px}.dashboard-filters label{min-width:150px}.dashboard-kpi{padding:12px}}
 @media print{.dashboard-page aside,.dashboard-page form,.dashboard-page button,#dashboard-message,.dashboard-group-controls,.dashboard-scope label{display:none!important}.dashboard{padding:0;width:100%;max-width:none}.dashboard-kpis{grid-template-columns:repeat(3,1fr)}.dashboard-panel{break-inside:avoid;padding:8px}.dashboard-kpi{padding:7px}.dashboard-kpi strong{font-size:13px}.dashboard-panel svg{max-height:70mm}.dashboard-heading p{font-size:10px}.dashboard-panel td,.dashboard-panel th{font-size:9pt;white-space:normal}}
+/* Keep long exact rial totals on a single line by using fewer, wider cards. */
+.dashboard-kpis{grid-template-columns:repeat(auto-fit,minmax(265px,1fr))}
+.dashboard-kpi strong{white-space:nowrap;overflow-x:auto;overflow-wrap:normal;font-size:clamp(15px,1.3vw,20px)}
+@media(max-width:700px){.dashboard-kpis{grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr))}}
+@media print{.dashboard-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.dashboard-kpi strong{font-size:11px;overflow:visible}}

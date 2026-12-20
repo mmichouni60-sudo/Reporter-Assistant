@@ -126,7 +126,7 @@ test('legacy server reports missing diagnostic visibly', async () => {
 
 test('HTML loads a versioned entry point with editable memory switch', () => {
     const html = readFileSync(new URL('../../app/ui/assistant.html', import.meta.url), 'utf8');
-    assert.match(html, /assistant\.js\?v=20261218-view1/);
+    assert.match(html, /assistant\.js\?v=20261220-users1/);
     assert.match(html, /id="follow-up"[^>]*checked/);
     assert.match(html, /id="memory-status"/);
 });

@@ -13,6 +13,7 @@ class ReportHistoryApiTests(TestCase):
         self.addCleanup(temp.cleanup)
         env = patch.dict("os.environ", {
             "APP_API_KEY": "test-key",
+            "APP_AUTH_MODE": "legacy",
             "REPORT_HISTORY_DB": str(Path(temp.name) / "history.sqlite3"),
         })
         env.start()

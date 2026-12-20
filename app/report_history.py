@@ -18,8 +18,16 @@ SNAPSHOT_FIELDS = (
 
 
 class ReportHistory:
-    def __init__(self, path):
+    def __init__(self, path, owner_id=None, *, include_legacy=False):
         self.path = Path(path)
+        self.owner_id = owner_id
+        self.include_legacy = include_legacy and owner_id is not None
+
+    def _scope(self, column):
+        predicate = column + " IS ?"
+        if self.include_legacy:
+            predicate = "(" + predicate + " OR " + column + " IS NULL)"
+        return predicate, (self.owner_id,)
 
     @contextmanager
     def _connection(self):
@@ -41,10 +49,18 @@ class ReportHistory:
                     question TEXT NOT NULL,
                     title TEXT NOT NULL,
                     row_count INTEGER NOT NULL,
-                    snapshot TEXT NOT NULL
+                    snapshot TEXT NOT NULL,
+                    owner_id TEXT
                 )
             """)
-            # Additive migration: the original reports table is left untouched.
+            # Additive migration: old rows retain NULL ownership, visible to admins
+            # in users mode (or the legacy key in explicit legacy mode) only.
+            if not any(row[1] == "owner_id" for row in conn.execute("PRAGMA table_info(reports)")):
+                with conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    if not any(row[1] == "owner_id" for row in conn.execute("PRAGMA table_info(reports)")):
+                        conn.execute("ALTER TABLE reports ADD COLUMN owner_id TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS reports_owner_idx ON reports(owner_id,id)")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS report_usage (
                     report_id INTEGER PRIMARY KEY REFERENCES reports(id) ON DELETE CASCADE,
@@ -72,8 +88,8 @@ class ReportHistory:
         created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._connection() as conn:
             cursor = conn.execute(
-                "INSERT INTO reports(created_at, question, title, row_count, snapshot) VALUES (?, ?, ?, ?, ?)",
-                (created_at, question, report["title"][:1000], len(report["rows"]), body),
+                "INSERT INTO reports(created_at, question, title, row_count, snapshot, owner_id) VALUES (?, ?, ?, ?, ?, ?)",
+                (created_at, question, report["title"][:1000], len(report["rows"]), body, self.owner_id),
             )
             report_id = cursor.lastrowid
         return {"id": report_id, "created_at": created_at}
@@ -99,7 +115,8 @@ class ReportHistory:
             raise ValueError("Invalid page cursor")
         if view not in ("all", "favorites", "popular") or (view == "popular" and before_id is not None):
             raise ValueError("Invalid history view or cursor")
-        predicates, params = [], []
+        scope, owner = self._scope("r.owner_id")
+        predicates, params = [scope], list(owner)
         if view == "favorites":
             predicates.append("u.favorite = 1")
         elif view == "popular":
@@ -116,8 +133,9 @@ class ReportHistory:
         return {"items": items, "next_before_id": items[-1]["id"] if view != "popular" and len(rows) > limit else None}
 
     def _get(self, conn, report_id):
+        scope, owner = self._scope("r.owner_id")
         row = conn.execute("SELECT " + self._META_SQL + ", r.snapshot" + self._JOIN_SQL +
-                           " WHERE r.id = ?", (report_id,)).fetchone()
+                           " WHERE r.id = ? AND " + scope, (report_id, *owner)).fetchone()
         if row is None:
             return None
         result = self._meta(row)
@@ -131,39 +149,43 @@ class ReportHistory:
     def set_favorite(self, report_id, favorite):
         if type(favorite) is not bool:
             raise ValueError("Favorite must be boolean")
+        scope, owner = self._scope("owner_id")
         with self._connection() as conn:
             cursor = conn.execute("""
                 INSERT INTO report_usage(report_id, favorite)
-                SELECT id, ? FROM reports WHERE id = ?
+                SELECT id, ? FROM reports WHERE id = ? AND """ + scope + """
                 ON CONFLICT(report_id) DO UPDATE SET favorite = excluded.favorite
-                """, (int(favorite), report_id))
+                """, (int(favorite), report_id, *owner))
             return cursor.rowcount == 1
 
     def open(self, report_id):
         """Count an explicit user open (GET remains read-only)."""
+        scope, owner = self._scope("owner_id")
         with self._connection() as conn:
             conn.execute("""
                 INSERT INTO report_usage(report_id, opened)
-                SELECT id, 1 FROM reports WHERE id = ?
+                SELECT id, 1 FROM reports WHERE id = ? AND """ + scope + """
                 ON CONFLICT(report_id) DO UPDATE SET opened = opened + 1
-                """, (report_id,))
+                """, (report_id, *owner))
             return self._get(conn, report_id)
 
     def record_rerun(self, report_id):
+        scope, owner = self._scope("owner_id")
         with self._connection() as conn:
             cursor = conn.execute("""
                 INSERT INTO report_usage(report_id, rerun)
-                SELECT id, 1 FROM reports WHERE id = ?
+                SELECT id, 1 FROM reports WHERE id = ? AND """ + scope + """
                 ON CONFLICT(report_id) DO UPDATE SET rerun = rerun + 1
-                """, (report_id,))
+                """, (report_id, *owner))
             return cursor.rowcount == 1
 
     def delete(self, report_id):
+        scope, owner = self._scope("owner_id")
         with self._connection() as conn:
-            cursor = conn.execute("DELETE FROM reports WHERE id = ?", (report_id,))
+            cursor = conn.execute("DELETE FROM reports WHERE id = ? AND " + scope, (report_id, *owner))
             return cursor.rowcount == 1
 
 
-def history_store():
+def history_store(owner_id=None, *, include_legacy=False):
     configured = os.getenv("REPORT_HISTORY_DB", "").strip()
-    return ReportHistory(Path(configured).expanduser() if configured else DEFAULT_PATH)
+    return ReportHistory(Path(configured).expanduser() if configured else DEFAULT_PATH, owner_id, include_legacy=include_legacy)

@@ -1,12 +1,14 @@
-import {exportControls} from './export.js?v=20261218-view1';
-import {ask} from './api.js?v=20261217-memory2';
+import {credential,userMode,setupAccountMenu} from './auth.js?v=20261220-users1';
+import {exportControls} from './export.js?v=20261220-users1';
+import {ask} from './api.js?v=20261220-users1';
 import {node} from './tables.js';
 import {createReportView} from './view-controls.js?v=20261218-view1';
 import {showFreshness} from './freshness.js';
-import {createHistoryPanel, savedDate} from './history.js?v=20261218-favorites1';
+import {createHistoryPanel, savedDate} from './history.js?v=20261220-users1';
 
 const el = id => document.getElementById(id);
 const followUp = el('follow-up');
+setupAccountMenu();
 let previous = [], reports = [], sequence = 0, activeKey = null, lastReceived = null, busy = false;
 
 // Each new page starts a fresh, related conversation. Browsers can otherwise
@@ -72,7 +74,7 @@ function renderReport(q, r, archivedAt = null) {
             a.append(model);
         }
         const view = createReportView(r);
-        a.append(exportControls(r, () => el('key').value, a, view.current));
+        a.append(exportControls(r, () => credential(el('key')), a, view.current));
         const fresh = node('p');
         showFreshness(fresh, r.data_freshness);
         a.append(fresh);
@@ -102,7 +104,7 @@ function contextEntry(question, report) {
     };
 }
 
-const archive = createHistoryPanel(() => el('key').value, (snapshot, key) => {
+const archive = createHistoryPanel(() => credential(el('key')), (snapshot, key) => {
     // Successful authenticated selection anchors the next related question.
     // Start from this report rather than mixing it with unrelated earlier reports.
     if (activeKey !== key) {
@@ -133,9 +135,9 @@ el('ask').addEventListener('submit', async e => {
         el('status').textContent = 'ابتدا منتظر باز شدن گزارش ذخیره‌شده بمانید.';
         return;
     }
-    const q = el('question').value.trim(), key = el('key').value;
+    const q = el('question').value.trim(), key = credential(el('key'));
     if (q.length < 5 || !key) {
-        el('status').textContent = 'سؤال و کلید API را وارد کنید.';
+        el('status').textContent = userMode()?'سؤال را وارد کنید.':'سؤال و کلید API را وارد کنید.';
         return;
     }
     if (activeKey !== key) {

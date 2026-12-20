@@ -13,7 +13,7 @@ class AssistantApiMemoryTests(TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        archive = patch.dict("os.environ", {"REPORT_HISTORY_DB": str(Path(temp.name) / "history.sqlite3")})
+        archive = patch.dict("os.environ", {"APP_AUTH_MODE": "legacy", "REPORT_HISTORY_DB": str(Path(temp.name) / "history.sqlite3")})
         archive.start()
         self.addCleanup(archive.stop)
         self.client = TestClient(app)
@@ -55,4 +55,4 @@ class AssistantApiMemoryTests(TestCase):
         response = self.client.get("/assistant")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertIn("assistant.js?v=20261218-view1", response.text)
+        self.assertIn("assistant.js?v=20261220-users1", response.text)

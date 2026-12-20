@@ -1,3 +1,4 @@
+import {authFetch,authHeaders,userMode} from './auth.js?v=20261220-users1';
 import {node} from './tables.js';
 
 export function savedDate(value) {
@@ -7,12 +8,12 @@ export function savedDate(value) {
 }
 
 async function request(key, path = '', method = 'GET', body = null) {
-    const response = await fetch('/api/reports/history' + path, {
-        method, headers: {'x-api-key': key, ...(body ? {'Content-Type': 'application/json'} : {})},
+    const response = await authFetch('/api/reports/history' + path, {
+        method, headers: authHeaders(key, body ? {'Content-Type': 'application/json'} : {}),
         ...(body ? {body: JSON.stringify(body)} : {}), cache: 'no-store',
     });
     if (!response.ok) {
-        const messages = {401: 'کلید API سامانه نامعتبر است.', 404: 'گزارش ذخیره‌شده یافت نشد.', 409: 'این گزارش پارامتر معتبر برای اجرای مجدد ندارد.'};
+        const messages = {401: (userMode()?'نشست کاربری معتبر نیست.':'کلید API سامانه نامعتبر است.'), 404: 'گزارش ذخیره‌شده یافت نشد.', 409: 'این گزارش پارامتر معتبر برای اجرای مجدد ندارد.'};
         throw Error(messages[response.status] || 'تاریخچه گزارش‌ها در دسترس نیست.');
     }
     return method === 'DELETE' ? null : response.json();
@@ -32,7 +33,7 @@ export function createHistoryPanel(getKey, onOpen, canOpen = () => true) {
         before = null;
         view.value = 'all';
         list.replaceChildren();
-        status.textContent = 'کلید API را وارد کنید و «بارگذاری تاریخچه» را بزنید.';
+        status.textContent = userMode()?'«بارگذاری تاریخچه» را بزنید.':'کلید API را وارد کنید و «بارگذاری تاریخچه» را بزنید.';
         load.disabled = more.disabled = view.disabled = false;
         more.hidden = true;
     }

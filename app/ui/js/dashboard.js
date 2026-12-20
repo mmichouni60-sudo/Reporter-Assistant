@@ -1,9 +1,11 @@
+import {credential,userMode,authFetch,authHeaders,setupAccountMenu} from './auth.js?v=20261220-users1';
 import {node,table} from './tables.js';
 import {chart} from './charts.js';
 import {decimal,digits} from './format.js';
 import {showFreshness} from './freshness.js';
 import {dateLabel,monthlyReport,groupReport,comparisonChart} from './dashboard-model.js?v=20261218-dashboard1';
 const el=id=>document.getElementById('dashboard-'+id);
+setupAccountMenu();
 let payload=null, monthly=null, grouped=null, busy=false, generation=0;
 const money=v=>v==null?'—':decimal(v);
 const percent=v=>v==null?'—':decimal(v)+'٪';
@@ -86,17 +88,17 @@ el('sort').addEventListener('change',showGroups);
 el('direction').addEventListener('change',showGroups);
 el('load').addEventListener('submit',async e=>{
     e.preventDefault();if(busy)return;
-    const key=el('key').value, value=el('year').value.trim(), year=Number(value);
+    const key=credential(el('key')), value=el('year').value.trim(), year=Number(value);
     if(!key||(value&&(!Number.isInteger(year)||year<1300||year>1600))){
-        el('message').textContent='سال شمسی معتبر و کلید API را وارد کنید.';return;
+        el('message').textContent=userMode()?'سال شمسی معتبر وارد کنید.':'سال شمسی معتبر و کلید API را وارد کنید.';return;
     }
     const token=++generation;busy=true;clear();
     const controls=['submit','key','year'].map(el);controls.forEach(c=>c.disabled=true);
     el('message').textContent='در حال دریافت اطلاعات فروش...';
     try{
-        const response=await fetch('/api/reports/dashboard'+(value?'?year='+year:''),{headers:{'x-api-key':key},cache:'no-store'});
+        const response=await authFetch('/api/reports/dashboard'+(value?'?year='+year:''),{headers:authHeaders(key),cache:'no-store'});
         const body=await response.json();
-        if(!response.ok)throw Error(response.status===401?'کلید API معتبر نیست.':typeof body.detail==='string'?body.detail:'دریافت داشبورد ناموفق بود.');
+        if(!response.ok)throw Error(response.status===401?(userMode()?'نشست کاربری معتبر نیست.':'کلید API معتبر نیست.'):typeof body.detail==='string'?body.detail:'دریافت داشبورد ناموفق بود.');
         if(token!==generation)return;
         render(body);
     }catch(error){
@@ -110,7 +112,7 @@ async function exportTable(report,button){
     if(!report||report.rows.length>200||button.disabled)return;
     const token=generation;button.disabled=true;
     try{
-        const response=await fetch('/api/reports/export/xlsx',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':el('key').value},body:JSON.stringify(report)});
+        const response=await authFetch('/api/reports/export/xlsx',{method:'POST',headers:authHeaders(credential(el('key')),{'Content-Type':'application/json'}),body:JSON.stringify(report)});
         if(!response.ok)throw Error('خروجی Excel ناموفق بود.');
         const blob=await response.blob();
         if(token!==generation)return;

@@ -4,18 +4,18 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>داشبورد مدیریتی | دستیار گزارش‌ساز</title>
 <link rel="stylesheet" href="/ui-assets/css/layout.css?v=20261218-view1">
-<link rel="stylesheet" href="/ui-assets/css/dashboard.css?v=20261218-dashboard1">
-</head>
-<body class="dashboard-page">
-<aside><h2>Reporter AI</h2><nav><a href="/assistant">گفت‌وگوی هوشمند</a><a href="/dashboard" aria-current="page">داشبورد مدیریتی</a></nav></aside>
+<link rel="stylesheet" href="/ui-assets/css/dashboard.css?v=20261220-users1">
+<link rel="stylesheet" href="/ui-assets/css/accounts.css?v=20261220-users1"></head>
+<body class="dashboard-page" data-auth-mode="legacy">
+<aside><h2>Reporter AI</h2><nav><a data-analyst-only href="/assistant">گفت‌وگوی هوشمند</a><a href="/dashboard" aria-current="page">داشبورد مدیریتی</a><a href="/users" data-admin-only>مدیریت کاربران</a><a href="/account" data-account-only>حساب کاربری</a></nav><div data-account-only class="account-sidebar"><p id="account-label"></p><button id="account-logout" type="button">خروج از حساب</button></div></aside>
 <main class="dashboard">
 <header class="dashboard-heading"><div><h1>داشبورد مدیریتی فروش</h1><p>فروش تأییدشده، پس از کسر مرجوعی · مبالغ به ریال</p></div><button type="button" id="dashboard-print" hidden>چاپ / ذخیره PDF</button></header>
 <form id="dashboard-load" class="dashboard-filters">
 <label>سال شمسی<input id="dashboard-year" type="number" min="1300" max="1600" placeholder="آخرین سال دارای فروش"></label>
-<label>کلید API<input id="dashboard-key" type="password" autocomplete="off" placeholder="APP_API_KEY" required></label>
+<label data-legacy-only>کلید API<input id="dashboard-key" type="password" autocomplete="off" placeholder="APP_API_KEY"></label>
 <button id="dashboard-submit" type="submit">دریافت داشبورد</button>
 </form>
-<p id="dashboard-message" role="status">برای مشاهده شاخص‌ها، کلید API را وارد کنید. سال خالی یعنی آخرین سال دارای فروش.</p>
+<p id="dashboard-message" role="status">سال خالی یعنی آخرین سال دارای فروش.</p>
 <div id="dashboard-result" hidden>
 <div class="period-banner">
 <div><strong id="dashboard-period"></strong><p id="dashboard-comparison"></p></div>
@@ -35,5 +35,5 @@
 </section>
 </div>
 </main>
-<script type="module" src="/ui-assets/js/dashboard.js?v=20261218-dashboard1"></script>
+<script type="module" src="/ui-assets/js/dashboard.js?v=20261220-users1"></script>
 </body></html>

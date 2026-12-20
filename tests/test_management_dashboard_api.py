@@ -9,7 +9,7 @@ from app.management_dashboard import DashboardPeriodError
 class ManagementDashboardApiTests(TestCase):
     def setUp(self):
         self.client=TestClient(app)
-        env=patch.dict("os.environ",{"APP_API_KEY":"test-key"})
+        env=patch.dict("os.environ",{"APP_API_KEY":"test-key","APP_AUTH_MODE":"legacy"})
         env.start()
         self.addCleanup(env.stop)
         self.headers={"x-api-key":"test-key"}
@@ -49,7 +49,7 @@ class ManagementDashboardApiTests(TestCase):
         r=self.client.get("/dashboard")
         self.assertEqual(r.status_code,200)
         self.assertEqual(r.headers["cache-control"],"no-store")
-        self.assertIn("dashboard.js?v=20261218-dashboard1",r.text)
+        self.assertIn("dashboard.js?v=20261220-users1",r.text)
         self.assertIn("dashboard-group",r.text)
-        self.assertEqual(self.client.get("/ui-assets/js/dashboard.js?v=20261218-dashboard1").status_code,200)
-        self.assertEqual(self.client.get("/ui-assets/css/dashboard.css?v=20261218-dashboard1").status_code,200)
+        self.assertEqual(self.client.get("/ui-assets/js/dashboard.js?v=20261220-users1").status_code,200)
+        self.assertEqual(self.client.get("/ui-assets/css/dashboard.css?v=20261220-users1").status_code,200)
