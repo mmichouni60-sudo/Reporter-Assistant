@@ -1,4 +1,4 @@
-"""Company-local source profiles. No catalog scanning or report routing yet."""
+"""Company-local source profiles and guarded connection factory."""
 import argparse
 from contextlib import closing
 import json
@@ -198,21 +198,27 @@ class SourceStore:
                 raise SourceConflict("نام منبع داده تکراری است.") from exc
             return self._public(self._row(db, source_id))
 
-    def test(self, source_id, *, allow_untrusted=False):
+    def connection_profile(self, source_id, *, allow_untrusted=False, require_test=False):
         with closing(self._connect()) as db:
             row = self._row(db, source_id)
         if not row["enabled"]:
             raise SourceConflict("منبع داده غیرفعال است.")
         if row["trust_tls"] and not allow_untrusted:
-            raise SourceConflict("گواهی نامعتبر فقط در آزمون محلیِ صریح مجاز است.")
+            raise SourceConflict("عدم اعتبارسنجی گواهی فقط برای آزمون و شناخت محلی مجاز است.")
+        if require_test and row["last_test_status"] != "connected":
+            raise SourceConflict("ابتدا آزمون اتصال همین نسخه منبع را با موفقیت انجام دهید.")
         try:
             password = self._cipher().decrypt(row["password_cipher"]).decode("utf-8")
         except (InvalidToken, UnicodeError) as exc:
             raise SourceUnavailable("رمز منبع با کلید موجود قابل بازیابی نیست.") from exc
-        status = "connected" if probe(self._public(row), password) else "failed"
+        return self._public(row), password
+
+    def test(self, source_id, *, allow_untrusted=False):
+        source, password = self.connection_profile(source_id, allow_untrusted=allow_untrusted)
+        status = "connected" if probe(source, password) else "failed"
         with closing(self._connect()) as db, db:
             changed = db.execute("UPDATE data_sources SET last_test_at=?,last_test_status=? WHERE id=? AND revision=?",
-                                 (int(time.time()), status, source_id, row["revision"])).rowcount
+                                 (int(time.time()), status, source_id, source["revision"])).rowcount
             if changed != 1:
                 raise SourceConflict("مشخصات در حین آزمون تغییر کرد؛ دوباره آزمون کنید.")
             return self._public(self._row(db, source_id))
@@ -222,14 +228,18 @@ def _odbc(value):
     return "{" + value.replace("}", "}}") + "}"
 
 
-def probe(source, password):
-    # Fixed SQL only. ApplicationIntent is routing intent, NOT a permission boundary.
+def open_sqlserver(source, password):
+    # ApplicationIntent is routing intent, NOT a permission boundary.
     cs = ("DRIVER={ODBC Driver 18 for SQL Server};SERVER=" + _odbc(f"tcp:{source['server']},{source['port']}")
           + ";DATABASE=" + _odbc(source["database"]) + ";UID=" + _odbc(source["username"])
           + ";PWD=" + _odbc(password) + ";Encrypt=yes;TrustServerCertificate="
           + ("yes" if source["trust_server_certificate"] else "no") + ";ApplicationIntent=ReadOnly")
+    return pyodbc.connect(cs, timeout=5, autocommit=True)
+
+
+def probe(source, password):
     try:
-        with closing(pyodbc.connect(cs, timeout=5, autocommit=True)) as conn:
+        with closing(open_sqlserver(source, password)) as conn:
             conn.timeout = 5
             return conn.cursor().execute("SELECT 1").fetchone()[0] == 1
     except Exception:

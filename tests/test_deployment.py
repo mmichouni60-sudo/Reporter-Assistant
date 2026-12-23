@@ -146,3 +146,21 @@ class DeploymentTests(TestCase):
         for url in ("http://localhost","https://user:pass@localhost","https://localhost/api/users","https://localhost/?secret=1"):
             with self.subTest(url=url), self.assertRaises(DeploymentError):
                 probe(url)
+
+    def test_backup_copies_catalog_with_registry(self):
+        from app.data_sources import SourceStore
+        from app.source_catalog import CatalogStore
+        from test_source_catalog import spec,example
+        source_db=self.paths["data_sources.sqlite3"]
+        source_db.unlink()
+        key=self.root/"source.key"
+        sources=SourceStore(source_db,key)
+        sources.init_key()
+        item=sources.save(spec())
+        snap=CatalogStore(sources)._save(item,example())["snapshot"]
+        backup=self.backup()
+        self.assertFalse((backup/key.name).exists())
+        recovered=recover_backup(backup,self.root/"catalog-recovered")
+        restored=CatalogStore(SourceStore(recovered/"data_sources.sqlite3",key))
+        self.assertEqual(restored.list(item["id"])["snapshots"][0]["id"],snap["id"])
+        self.assertEqual(restored.objects(item["id"],snap["id"])["total"],3)

@@ -16,11 +16,33 @@
 <label>رمز عبور دیتابیس<input id="password" dir="ltr" type="password" maxlength="512" autocomplete="new-password" required></label>
 <label>Schemaهای مجاز (با ویرگول جدا کنید)<input id="schemas" required dir="ltr" placeholder="sale, Store"></label></div>
 <label class="inline-check"><input id="enabled" type="checkbox" checked> منبع فعال باشد</label>
-<label id="tls-option" class="inline-check" hidden><input id="trust" type="checkbox"> عدم بررسی اعتبار گواهی سرور (فقط آزمون محلی؛ ناامن برای بهره‌برداری)</label>
+<label id="tls-option" class="inline-check" hidden><input id="trust" type="checkbox"> عدم بررسی اعتبار گواهی سرور (فقط آزمون و شناخت محلی؛ ناامن برای بهره‌برداری)</label>
 <p class="hint">برای هر منبع یک حساب SQL فقط با دسترسی‌های خواندن لازم ایجاد کنید. رمز در پاسخ سامانه نمایش داده نمی‌شود.</p>
 <button id="save" type="submit">ثبت منبع</button><button id="cancel" type="button" hidden>انصراف</button>
 </form></section>
 <p id="source-status" role="status"></p>
 <section><h2>منابع ثبت‌شده</h2><button id="refresh" type="button">به‌روزرسانی</button>
 <div class="scroll"><table><thead><tr><th>نام منبع</th><th>سرور</th><th>دیتابیس</th><th>Schemaها</th><th>وضعیت</th><th>آخرین آزمون اتصال</th><th>عملیات</th></tr></thead><tbody id="source-list"></tbody></table></div></section>
-</main><script type="module" src="/ui-assets/js/sources.js?v=20261223-sources1"></script></body></html>
+
+<section id="catalog-section" hidden>
+<h2>کاتالوگ ساختار: <span id="catalog-source-name"></span></h2>
+<p class="hint">فقط فراداده قابل مشاهده به حساب SQL را می‌خواند؛ هیچ رکورد عملیاتی، تعریف View یا داده‌ای برای AI ارسال نمی‌شود. روابط نمایش‌داده‌شده فقط کلیدهای خارجی ثبت‌شده بین Schemaهای مجاز هستند.</p>
+<button id="catalog-scan" type="button">اسکن ساختار دیتابیس</button>
+<p id="catalog-scan-hint" class="hint"></p><p id="catalog-status" role="status"></p>
+<div id="catalog-content" hidden>
+<label>نسخه کاتالوگ<select id="catalog-version"></select></label>
+<div id="catalog-summary" class="hint"></div><p id="catalog-warning" class="warning" role="status"></p>
+<form id="catalog-filter" class="accounts-grid">
+<label>Schema<select id="catalog-schema"><option value="">همه</option></select></label>
+<label>نوع شیء<select id="catalog-kind"><option value="">همه</option><option value="table">جدول</option><option value="view">View</option></select></label>
+<label>جست‌وجوی نام<input id="catalog-query" maxlength="128" dir="ltr"></label>
+<div><button id="catalog-filter-submit" type="submit">جست‌وجو</button></div></form>
+<p id="catalog-pagination" class="hint"></p><button id="catalog-prev" type="button">صفحه قبل</button><button id="catalog-next" type="button">صفحه بعد</button>
+<div class="scroll"><table><thead><tr><th>Schema</th><th>نام شیء</th><th>نوع</th><th>ستون‌ها</th><th>کلیدها</th><th>روابط رسمی</th><th>جزئیات</th></tr></thead><tbody id="catalog-objects"></tbody></table></div>
+<div id="catalog-detail" hidden>
+<h3 id="catalog-object-name"></h3>
+<div class="scroll"><table><thead><tr><th>ردیف</th><th>نام ستون</th><th>نوع داده</th><th>طول (بایت)</th><th>Precision</th><th>Scale</th><th>NULL</th><th>Identity</th><th>Computed</th></tr></thead><tbody id="catalog-columns"></tbody></table></div>
+<h3>کلیدهای اصلی و یکتا</h3><div id="catalog-keys"></div>
+<h3>کلیدهای خارجی رسمی</h3><div id="catalog-fks"></div>
+</div></div></section>
+</main><script type="module" src="/ui-assets/js/sources.js?v=20261223-catalog1"></script></body></html>

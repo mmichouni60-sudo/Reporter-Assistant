@@ -83,3 +83,47 @@ class SourceApiTests(TestCase):
         self.assertIsNone(changed.json()["last_test_status"])
         self.assertEqual(self.client.post(uri+"/test",headers=HEADERS).status_code,409)
         self.assertEqual(self.client.put(uri,headers=HEADERS,json=BODY|{"password":None,"server":"other.local"}).status_code,409)
+
+    def test_catalog_permissions_versions_pagination_and_audit(self):
+        from test_source_catalog import example
+        self.login()
+        item=self.client.post("/api/data-sources",headers=HEADERS,json=BODY).json()
+        uri="/api/data-sources/"+item["id"]
+        catalog=uri+"/catalog"
+        self.assertEqual(self.client.get(catalog).json()["snapshots"],[])
+        self.assertEqual(self.client.post(catalog+"/scan",headers=HEADERS).status_code,409)
+        with patch("app.data_sources.probe",return_value=True):
+            self.assertEqual(self.client.post(uri+"/test",headers=HEADERS).status_code,200)
+        self.assertEqual(self.client.post(catalog+"/scan").status_code,403)
+        with patch("app.source_catalog.read_catalog",return_value=example()) as read:
+            response=self.client.post(catalog+"/scan",headers=HEADERS)
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(read.call_args.args[1],SECRET)
+        snapshot=response.json()["snapshot"]
+        path=catalog+"/"+snapshot["id"]+"/objects"
+        result=self.client.get(path+"?limit=1&kind=view")
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(result.json()["total"],1)
+        detail=self.client.get(path+"/"+str(result.json()["objects"][0]["object_no"]))
+        self.assertEqual(detail.json()["object"]["kind"],"view")
+        self.assertNotIn(SECRET,detail.text)
+        self.assertEqual(self.client.get(path+"?limit=101").status_code,422)
+        self.assertEqual(self.client.get(path+"/0").status_code,422)
+        self.assertTrue(any(e["action"]=="catalog_scan" and e["outcome"]=="success" and e["target_id"]==item["id"] for e in audit_store().list()["events"]))
+        self.login("viewer")
+        for endpoint in (catalog,path):
+            self.assertEqual(self.client.get(endpoint).status_code,403)
+        self.assertEqual(self.client.post(catalog+"/scan",headers=HEADERS).status_code,403)
+
+    def test_failed_catalog_scan_no_sensitive_error(self):
+        from app.source_catalog import CatalogReadError
+        self.login()
+        item=self.client.post("/api/data-sources",headers=HEADERS,json=BODY).json()
+        uri="/api/data-sources/"+item["id"]
+        with patch("app.data_sources.probe",return_value=True):
+            self.client.post(uri+"/test",headers=HEADERS)
+        with patch("app.source_catalog.read_catalog",side_effect=CatalogReadError("خطای اسکن")):
+            result=self.client.post(uri+"/catalog/scan",headers=HEADERS)
+        self.assertEqual(result.status_code,503)
+        self.assertNotIn(SECRET,result.text)
+        self.assertEqual(self.client.get(uri+"/catalog").json()["snapshots"],[])

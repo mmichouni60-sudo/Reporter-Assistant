@@ -2,7 +2,9 @@
 import ipaddress
 import os
 import sqlite3
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Query, Path
+from typing import Literal
+from app.source_catalog import CatalogStore, CatalogReadError
 from app.access_control import require
 from app.data_sources import (SourceInput, SourceConflict, SourceNotFound, SourceUnavailable, source_store)
 
@@ -16,6 +18,8 @@ def operation(fn):
         raise HTTPException(409, str(exc)) from exc
     except SourceNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
+    except CatalogReadError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except (SourceUnavailable, OSError, sqlite3.Error) as exc:
         raise HTTPException(503, "ذخیره‌سازی منابع داده یا کلید رمزگذاری در دسترس نیست.") from exc
 
@@ -31,7 +35,7 @@ def local_tls_allowed(request):
 
 def validate_tls(spec, request):
     if spec.trust_server_certificate and not local_tls_allowed(request):
-        raise HTTPException(422, "عدم اعتبارسنجی گواهی فقط در آزمون محلیِ صریح مجاز است.")
+        raise HTTPException(422, "عدم اعتبارسنجی گواهی فقط برای آزمون و شناخت محلیِ صریح مجاز است.")
 
 
 @router.get("")
@@ -62,3 +66,29 @@ def test_source(source_id: str, request: Request):
     if result["last_test_status"] != "connected":
         request.state.audit_outcome = "error"
     return result
+
+
+@router.get("/{source_id}/catalog")
+def list_catalog(source_id: str):
+    return operation(lambda store: CatalogStore(store).list(source_id))
+
+
+@router.post("/{source_id}/catalog/scan")
+def scan_catalog(source_id: str, request: Request):
+    return operation(lambda store: CatalogStore(store).scan(source_id,allow_untrusted=local_tls_allowed(request)))
+
+
+@router.get("/{source_id}/catalog/{snapshot_id}/objects")
+def catalog_objects(source_id: str, snapshot_id: str,
+                    schema: str | None = Query(None,max_length=128),
+                    kind: Literal["table","view"] | None = None,
+                    query: str | None = Query(None,max_length=128),
+                    offset: int = Query(0,ge=0,le=10000),
+                    limit: int = Query(50,ge=1,le=100)):
+    return operation(lambda store: CatalogStore(store).objects(source_id,snapshot_id,schema=schema,
+                      kind=kind,query=query,offset=offset,limit=limit))
+
+
+@router.get("/{source_id}/catalog/{snapshot_id}/objects/{object_no}")
+def catalog_object(source_id: str,snapshot_id: str,object_no: int = Path(...,ge=1,le=10000)):
+    return operation(lambda store: CatalogStore(store).detail(source_id,snapshot_id,object_no))

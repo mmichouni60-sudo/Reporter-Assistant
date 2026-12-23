@@ -38,11 +38,14 @@ ROUTES = (
     ("POST", r"/api/data-sources", "source_create"),
     ("PUT", r"/api/data-sources/([^/]+)", "source_update"),
     ("POST", r"/api/data-sources/([^/]+)/test", "source_test"),
+    ("GET", r"/api/data-sources/([^/]+)/catalog", "catalog_list"),
+    ("POST", r"/api/data-sources/([^/]+)/catalog/scan", "catalog_scan"),
+    ("GET", r"/api/data-sources/([^/]+)/catalog/[^/]+/objects(?:/[^/]+)?", "catalog_read"),
 )
 ROUTES = tuple((method, re.compile(pattern), action) for method, pattern, action in ROUTES)
 HEAVY = {"report_run": ("report", 12), "report_rerun": ("report", 12),
          "monthly_sales": ("dashboard", 30), "dashboard": ("dashboard", 30),
-         "export_xlsx": ("export", 30), "diagnostics": ("diagnostics", 30), "source_test": ("source_test", 12)}
+         "export_xlsx": ("export", 30), "diagnostics": ("diagnostics", 30), "source_test": ("source_test", 12), "catalog_scan": ("catalog_scan", 3)}
 
 
 class RateLimiter:
@@ -128,7 +131,7 @@ def host_allowed(host):
 def body_limit(action):
     if action == "export_xlsx":
         return 4 * 1024 * 1024
-    if action in ("login", "logout", "password_change", "user_create", "user_update", "user_reset", "source_create", "source_update", "source_test"):
+    if action in ("login", "logout", "password_change", "user_create", "user_update", "user_reset", "source_create", "source_update", "source_test", "catalog_scan"):
         return 16 * 1024
     return 256 * 1024
 

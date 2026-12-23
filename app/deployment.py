@@ -59,6 +59,11 @@ def _check_database(path, name, require_admin=False, no_sessions=False):
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not set(DATABASES[name][1]).issubset(tables):
             raise DeploymentError("Unexpected SQLite schema: " + name)
+        if name == "data_sources.sqlite3":
+            catalog_tables = {"source_catalog_snapshots", "source_catalog_objects"}
+            if tables & catalog_tables and (not catalog_tables.issubset(tables)
+                    or conn.execute("PRAGMA foreign_key_check").fetchone()):
+                raise DeploymentError("Incomplete or inconsistent source catalog.")
         if require_admin and not conn.execute("SELECT 1 FROM users WHERE role='admin' AND active=1 LIMIT 1").fetchone():
             raise DeploymentError("No active application administrator; bootstrap or recover an account first.")
         if no_sessions and conn.execute("SELECT 1 FROM sessions LIMIT 1").fetchone():
