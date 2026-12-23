@@ -1,0 +1,64 @@
+"""Administrator-only registry endpoints; no secrets leave the server."""
+import ipaddress
+import os
+import sqlite3
+from fastapi import APIRouter, Depends, HTTPException, Request
+from app.access_control import require
+from app.data_sources import (SourceInput, SourceConflict, SourceNotFound, SourceUnavailable, source_store)
+
+router = APIRouter(prefix="/api/data-sources", dependencies=[Depends(require("sources"))])
+
+
+def operation(fn):
+    try:
+        return fn(source_store())
+    except SourceConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except SourceNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (SourceUnavailable, OSError, sqlite3.Error) as exc:
+        raise HTTPException(503, "ذخیره‌سازی منابع داده یا کلید رمزگذاری در دسترس نیست.") from exc
+
+
+def local_tls_allowed(request):
+    if os.getenv("REPORT_SOURCE_ALLOW_UNTRUSTED_TLS", "no").strip().lower() != "yes":
+        return False
+    try:
+        return ipaddress.ip_address(request.client.host).is_loopback
+    except (ValueError, AttributeError):
+        return False
+
+
+def validate_tls(spec, request):
+    if spec.trust_server_certificate and not local_tls_allowed(request):
+        raise HTTPException(422, "عدم اعتبارسنجی گواهی فقط در آزمون محلیِ صریح مجاز است.")
+
+
+@router.get("")
+def list_sources(request: Request):
+    return operation(lambda store: {"sources": store.list(), "key_initialized": store.key_ready(),
+        "allow_untrusted_tls": local_tls_allowed(request),
+        "current": {"configured": all(os.getenv(k, "") for k in ("DB_SERVER","DB_NAME","DB_USER","DB_PASSWORD")),
+                    "engine": "sqlserver", "server": os.getenv("DB_SERVER", ""), "database": os.getenv("DB_NAME", "")}})
+
+
+@router.post("", status_code=201)
+def create_source(spec: SourceInput, request: Request):
+    validate_tls(spec, request)
+    result = operation(lambda store: store.save(spec))
+    request.state.audit_target = result["id"]
+    return result
+
+
+@router.put("/{source_id}")
+def update_source(source_id: str, spec: SourceInput, request: Request):
+    validate_tls(spec, request)
+    return operation(lambda store: store.save(spec, source_id))
+
+
+@router.post("/{source_id}/test")
+def test_source(source_id: str, request: Request):
+    result = operation(lambda store: store.test(source_id, allow_untrusted=local_tls_allowed(request)))
+    if result["last_test_status"] != "connected":
+        request.state.audit_outcome = "error"
+    return result

@@ -34,11 +34,15 @@ ROUTES = (
     ("POST", r"/api/reports/export/xlsx", "export_xlsx"),
     ("GET", r"/api/(?:db/test|schema/(?:tables|columns|relationships|catalog))", "diagnostics"),
     ("GET", r"/api/audit", "audit_read"),
+    ("GET", r"/api/data-sources", "source_list"),
+    ("POST", r"/api/data-sources", "source_create"),
+    ("PUT", r"/api/data-sources/([^/]+)", "source_update"),
+    ("POST", r"/api/data-sources/([^/]+)/test", "source_test"),
 )
 ROUTES = tuple((method, re.compile(pattern), action) for method, pattern, action in ROUTES)
 HEAVY = {"report_run": ("report", 12), "report_rerun": ("report", 12),
          "monthly_sales": ("dashboard", 30), "dashboard": ("dashboard", 30),
-         "export_xlsx": ("export", 30), "diagnostics": ("diagnostics", 30)}
+         "export_xlsx": ("export", 30), "diagnostics": ("diagnostics", 30), "source_test": ("source_test", 12)}
 
 
 class RateLimiter:
@@ -124,7 +128,7 @@ def host_allowed(host):
 def body_limit(action):
     if action == "export_xlsx":
         return 4 * 1024 * 1024
-    if action in ("login", "logout", "password_change", "user_create", "user_update", "user_reset"):
+    if action in ("login", "logout", "password_change", "user_create", "user_update", "user_reset", "source_create", "source_update", "source_test"):
         return 16 * 1024
     return 256 * 1024
 
@@ -164,7 +168,7 @@ class SecurityMiddleware:
                     headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self'; "
                         "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; "
                         "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-                if api or docs or path in ("/assistant", "/dashboard", "/login", "/users", "/account", "/audit"):
+                if api or docs or path in ("/assistant", "/dashboard", "/login", "/users", "/account", "/audit", "/sources"):
                     headers["Cache-Control"] = "no-store"
                 if scope.get("scheme") == "https":
                     headers["Strict-Transport-Security"] = "max-age=31536000"

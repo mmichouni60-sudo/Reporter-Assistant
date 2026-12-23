@@ -38,7 +38,7 @@ class DeploymentTests(TestCase):
     def test_backup_preserves_data_and_removes_only_copied_sessions(self):
         snapshot = self.backup()
         manifest = verify_backup(snapshot)
-        self.assertEqual(len(manifest["databases"]),3)
+        self.assertEqual(len(manifest["databases"]),4)
         self.assertTrue(manifest["accounts_sessions_removed"])
         for name, expected in (("users.sqlite3",0),("report_history.sqlite3",1),("audit.sqlite3",1)):
             table = {"users.sqlite3":"sessions","report_history.sqlite3":"reports","audit.sqlite3":"audit_events"}[name]
@@ -47,6 +47,17 @@ class DeploymentTests(TestCase):
         with closing(sqlite3.connect(self.paths["users.sqlite3"])) as live:
             self.assertEqual(live.execute("SELECT COUNT(*) FROM sessions").fetchone()[0],1)
         self.assertNotEqual(snapshot,self.backup())
+
+    def test_version_one_backup_still_restorable(self):
+        snapshot=self.backup()
+        manifest=verify_backup(snapshot)
+        manifest["version"]=1
+        manifest["databases"].pop("data_sources.sqlite3")
+        (snapshot/"data_sources.sqlite3").unlink()
+        (snapshot/"manifest.json").write_text(json.dumps(manifest))
+        self.assertEqual(verify_backup(snapshot)["version"],1)
+        recovered=recover_backup(snapshot,self.root/"old-recovered")
+        self.assertFalse((recovered/"data_sources.sqlite3").exists())
 
     def test_live_wal_snapshot_contains_committed_rows(self):
         with closing(sqlite3.connect(self.paths["audit.sqlite3"])) as writer:

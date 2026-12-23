@@ -28,9 +28,10 @@ DATABASES = {
     "users.sqlite3": ("REPORT_USERS_DB", ("users", "sessions")),
     "report_history.sqlite3": ("REPORT_HISTORY_DB", ("reports", "report_usage")),
     "audit.sqlite3": ("REPORT_AUDIT_DB", ("audit_events",)),
+    "data_sources.sqlite3": ("REPORT_SOURCES_DB", ("data_sources",)),
 }
 REQUIRED = ("users.sqlite3",)
-BACKUP_VERSION = 1
+BACKUP_VERSION = 2
 
 
 class DeploymentError(Exception):
@@ -81,7 +82,7 @@ def _copy_database(source, destination, name):
             raise DeploymentError("SQLite backup timed out: " + name)
 
     # Backup API reads a transactionally consistent database even with live writers.
-    # This is not a transaction spanning the three independent databases.
+    # This is not a transaction spanning the independent databases.
     fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     os.close(fd)
     with closing(_ro(source)) as src, closing(sqlite3.connect(destination, timeout=5)) as dst:
@@ -140,9 +141,10 @@ def verify_backup(directory):
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         entries = manifest["databases"]
-        if manifest["version"] != BACKUP_VERSION or manifest["accounts_sessions_removed"] is not True:
+        if manifest["version"] not in (1, BACKUP_VERSION) or manifest["accounts_sessions_removed"] is not True:
             raise ValueError
-        if not isinstance(entries, dict) or set(entries) != set(DATABASES):
+        expected = set(DATABASES) if manifest["version"] == BACKUP_VERSION else set(DATABASES) - {"data_sources.sqlite3"}
+        if not isinstance(entries, dict) or set(entries) != expected:
             raise ValueError
         for name, entry in entries.items():
             path = directory / name
@@ -203,6 +205,8 @@ def production_config(env):
         raise DeploymentError("APP_SESSION_SECURE must be yes.")
     if env.get("DB_TRUST_SERVER_CERTIFICATE", "no").strip().lower() != "no":
         raise DeploymentError("Production requires DB_TRUST_SERVER_CERTIFICATE=no and a trusted SQL Server certificate.")
+    if env.get("REPORT_SOURCE_ALLOW_UNTRUSTED_TLS", "no").strip().lower() != "no":
+        raise DeploymentError("Production requires REPORT_SOURCE_ALLOW_UNTRUSTED_TLS=no.")
     for key in ("DB_SERVER", "DB_NAME", "DB_USER", "DB_PASSWORD", "OPENAI_API_KEY", "OPENAI_MODEL"):
         if not env.get(key, "").strip() or env[key].startswith("replace_"):
             raise DeploymentError("Missing required setting: " + key)
@@ -246,6 +250,17 @@ def preflight(env, check_dwh=True):
             _check_database(path, name, require_admin=name in REQUIRED)
         elif name in REQUIRED or path.exists():
             raise DeploymentError("Missing required SQLite database: " + name)
+    # The source registry is optional; a populated one requires its original key.
+    if paths["data_sources.sqlite3"].is_file():
+        from app.data_sources import SourceStore, SourceUnavailable, source_paths
+        try:
+            db, source_key = source_paths(env)
+            with closing(_ro(db)) as registry:
+                has_sources = registry.execute("SELECT 1 FROM data_sources LIMIT 1").fetchone()
+            if has_sources and not SourceStore(db, source_key).key_ready():
+                raise DeploymentError("Existing source registry requires its original credential key.")
+        except SourceUnavailable as exc:
+            raise DeploymentError("Invalid source registry paths.") from exc
     # Check permissions with a short-lived, empty file; never mutate database rows.
     for directory in {config["logs"], *(path.parent for path in paths.values())}:
         _private_dir(directory)

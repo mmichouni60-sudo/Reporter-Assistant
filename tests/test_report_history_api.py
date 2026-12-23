@@ -10,6 +10,12 @@ from app.security import RateLimiter
 
 class ReportHistoryApiTests(TestCase):
     def setUp(self):
+        isolated = TemporaryDirectory()
+        self.addCleanup(isolated.cleanup)
+        for context in (patch.dict("os.environ", {"REPORT_LICENSE_MODE": "development", "REPORT_LICENSE_FILE": ""}),
+                        patch("app.licensing.PUBLIC_KEY_PATH", Path(isolated.name)/"absent.pem")):
+            context.start()
+            self.addCleanup(context.stop)
         limiter = patch("app.security.rate_limiter", RateLimiter())
         limiter.start()
         self.addCleanup(limiter.stop)

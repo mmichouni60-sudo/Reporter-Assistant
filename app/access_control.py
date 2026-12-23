@@ -16,7 +16,7 @@ from app.auth_store import (
 COOKIE = "reporter_session"
 REQUEST_HEADER = "x-reporter-request"
 PERMISSIONS = {
-    "admin": frozenset({"assistant", "dashboard", "export", "diagnostics", "users", "account", "audit"}),
+    "admin": frozenset({"assistant", "dashboard", "export", "diagnostics", "users", "account", "audit", "sources"}),
     "analyst": frozenset({"assistant", "dashboard", "export", "account"}),
     "viewer": frozenset({"dashboard", "export", "account"}),
     "legacy": frozenset({"assistant", "dashboard", "export", "diagnostics"}),

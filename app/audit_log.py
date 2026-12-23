@@ -11,7 +11,8 @@ DEFAULT_PATH = Path(__file__).resolve().parents[1] / "data" / "audit.sqlite3"
 ACTIONS = ("login", "logout", "password_change", "user_list", "user_create",
            "user_update", "user_reset", "report_run", "report_rerun", "report_list",
            "report_read", "report_open", "report_delete", "report_favorite",
-           "dashboard", "monthly_sales", "export_xlsx", "diagnostics", "audit_read")
+           "dashboard", "monthly_sales", "export_xlsx", "diagnostics", "audit_read",
+           "source_list", "source_create", "source_update", "source_test")
 OUTCOMES = ("success", "denied", "invalid", "not_found", "rate_limited",
             "clarification", "error")
 

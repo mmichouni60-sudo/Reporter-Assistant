@@ -13,6 +13,12 @@ PASSWORD="test-password-long"
 
 class SecurityApiTests(TestCase):
     def setUp(self):
+        isolated = TemporaryDirectory()
+        self.addCleanup(isolated.cleanup)
+        for context in (patch.dict("os.environ", {"REPORT_LICENSE_MODE": "development", "REPORT_LICENSE_FILE": ""}),
+                        patch("app.licensing.PUBLIC_KEY_PATH", Path(isolated.name)/"absent.pem")):
+            context.start()
+            self.addCleanup(context.stop)
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         env = patch.dict("os.environ",{

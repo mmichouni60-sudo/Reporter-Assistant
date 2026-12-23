@@ -22,3 +22,5 @@ body[data-role=viewer] [data-analyst-only]{display:none!important}
 .accounts-main .warning{font-size:13px}
 .accounts-main input[type=password],.auth-panel input[type=password],.auth-panel input[name=username]{direction:ltr}
 @media print{.account-sidebar{display:none!important}}
+
+.accounts-main [hidden]{display:none!important}

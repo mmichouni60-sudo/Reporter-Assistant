@@ -46,6 +46,9 @@ REPORT_LICENSE_FILE=/etc/reporter-assistant/company.license.json
 REPORT_USERS_DB=/var/lib/reporter-assistant/users.sqlite3
 REPORT_HISTORY_DB=/var/lib/reporter-assistant/report_history.sqlite3
 REPORT_AUDIT_DB=/var/lib/reporter-assistant/audit.sqlite3
+REPORT_SOURCES_DB=/var/lib/reporter-assistant/data_sources.sqlite3
+REPORT_SOURCES_KEY_FILE=/var/lib/reporter-assistant/source_credentials.key
+REPORT_SOURCE_ALLOW_UNTRUSTED_TLS=no
 REPORT_DEPLOY_LOG_DIR=/var/lib/reporter-assistant/logs
 REPORT_DEPLOY_TLS_CERT=/etc/reporter-assistant/tls/fullchain.pem
 REPORT_DEPLOY_TLS_KEY=/etc/reporter-assistant/tls/privatekey.pem
@@ -103,3 +106,5 @@ sudo journalctl -u reporter.service -n 50 --no-pager
 را حفظ کنید. برای تنظیمات واحدهای systemd به مستندات رسمی
 https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html
 مراجعه کنید.
+
+مرحله ۱۲: مسیرهای منابع داده و کلید را در تنظیمات سرویس تعیین کنید؛ با حساب سرویس یک‌بار `python -m app.data_sources init-key` اجرا کنید. در بازیابی، کلید قبلی را از پشتیبان امن جداگانه بازیابی کنید، نه با تولید کلید جدید. مجوز فایل کلید فقط برای حساب سرویس و مدیر نصب باشد.

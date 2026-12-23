@@ -99,6 +99,9 @@ REPORT_DEPLOY_LOG_DIR=D:/ReporterData-Recovered/logs
 REPORT_USERS_DB=D:/ReporterData-Recovered/users.sqlite3
 REPORT_HISTORY_DB=D:/ReporterData-Recovered/report_history.sqlite3
 REPORT_AUDIT_DB=D:/ReporterData-Recovered/audit.sqlite3
+REPORT_SOURCES_DB=D:/ReporterData-Recovered/data_sources.sqlite3
+REPORT_SOURCES_KEY_FILE=D:/ReporterData-Recovered/source_credentials.key
+REPORT_SOURCE_ALLOW_UNTRUSTED_TLS=no
 ```
 
 برای TLS وب از گواهی CA مورد اعتماد کلاینت‌ها استفاده کنید؛ SAN نام DNS
@@ -206,3 +209,5 @@ recover کنید. .env نسخه قبلی را به آن سه مسیر جدید �
 - Python 3.13 sqlite3 backup API: https://docs.python.org/3.13/library/sqlite3.html#sqlite3.Connection.backup
 - Microsoft Task Scheduler: https://learn.microsoft.com/windows/win32/taskschd/about-the-task-scheduler
 - Uvicorn settings: https://www.uvicorn.org/settings/
+
+مرحله ۱۲: فایل کلید رمزگذاری منابع را با ACL محدود به حساب سرویس و مدیر نصب در مسیر داده قرار دهید. برای نصب تازه، با حساب سرویس یک‌بار `python -m app.data_sources init-key` اجرا کنید؛ پس از بازیابی SQLite، کلید قبلی را از نسخه پشتیبان امن جداگانه بازیابی کنید.

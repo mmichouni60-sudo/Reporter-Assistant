@@ -22,6 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from app.access_control import auth_mode, session_user, require, PERMISSIONS, router as access_router
 from app.auth_store import Principal
+from app.source_api import router as source_router
 from app.audit_log import audit_store, ACTIONS, OUTCOMES
 from app.security import SecurityMiddleware, report_outcome
 from html import escape
@@ -29,12 +30,16 @@ from html import escape
 load_dotenv()
 app = FastAPI(title="Reporter Assistant", version="0.1.0")
 app.include_router(access_router)
+app.include_router(source_router)
 app.add_middleware(SecurityMiddleware)
 
 
 @app.exception_handler(RequestValidationError)
 async def safe_validation(request: Request, exc: RequestValidationError):
     # FastAPI normally includes the invalid input in the error body; never echo passwords.
+    if request.url.path.startswith("/api/data-sources"):
+        return JSONResponse({"detail": "مشخصات منبع داده معتبر نیست."}, status_code=422,
+                            headers={"Cache-Control": "no-store"})
     if request.url.path.startswith(("/api/auth/", "/api/users")):
         return JSONResponse({"detail": "ورودی حساب کاربری معتبر نیست."}, status_code=422,
                             headers={"Cache-Control": "no-store"})
@@ -320,7 +325,7 @@ def app_page(request, filename, permission):
     mode = auth_mode()
     headers = {"Cache-Control": "no-store"}
     if mode == "legacy":
-        if permission in ("users", "account", "audit"):
+        if permission in ("users", "account", "audit", "sources"):
             return RedirectResponse("/assistant", status_code=303, headers=headers)
         return FileResponse(UI_DIR / filename, media_type="text/html", headers=headers)
     user = session_user(request)
@@ -383,3 +388,8 @@ def audit_events(limit: int = Query(50, ge=1, le=100),
     except Exception as exc:
         logging.getLogger("uvicorn.error").error("Audit read failed: %s", type(exc).__name__)
         raise HTTPException(503, "تاریخچه رویدادها در دسترس نیست.") from exc
+
+
+@app.get("/sources", include_in_schema=False)
+def sources_page(request: Request):
+    return app_page(request, "sources.html", "sources")

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>منابع داده | دستیار گزارش‌ساز</title><link rel="stylesheet" href="/ui-assets/css/layout.css?v=20261218-view1"><link rel="stylesheet" href="/ui-assets/css/accounts.css?v=20261223-sources1"></head>
+<body data-auth-mode="legacy"><aside><h2>Reporter AI</h2><nav><a data-analyst-only href="/assistant">گفت‌وگوی هوشمند</a><a href="/dashboard">داشبورد مدیریتی</a><a data-admin-only href="/users">مدیریت کاربران</a><a href="/audit" data-admin-only>رویدادها و امنیت</a><a href="/sources" data-admin-only>منابع داده</a><a data-account-only href="/account">حساب کاربری</a></nav><div data-account-only class="account-sidebar"><p id="account-label"></p><button id="account-logout" type="button">خروج از حساب</button></div></aside>
+
+<main class="accounts-main">
+<h1>مرکز دانش — منابع داده</h1>
+<section><h2>منبع گزارش‌های فعلی</h2><p id="current-source"></p><p class="hint">گزارش‌ها و داشبورد موجود همچنان از تنظیمات قبلی استفاده می‌کنند. منابع جدید برای مرحله شناخت دیتابیس هستند و به‌طور خودکار جایگزین منبع گزارش نمی‌شوند.</p></section>
+<p id="source-key" role="status"></p>
+<section><h2 id="form-title">ثبت منبع داده جدید</h2><form id="source-form">
+<div class="accounts-grid"><label>نام نمایشی منبع<input id="name" required maxlength="100" placeholder="دیتابیس شرکت"></label>
+<label>نوع دیتابیس<select disabled><option>Microsoft SQL Server</option></select></label>
+<label>نام سرور یا IP<input id="server" required dir="ltr" maxlength="253" placeholder="sql.company.local"></label>
+<label>پورت TCP<input id="port" required dir="ltr" type="number" min="1" max="65535" value="1433"></label>
+<label>نام دیتابیس<input id="database" required dir="ltr" maxlength="128"></label>
+<label>کاربر دیتابیس (فقط خواندنی)<input id="username" required dir="ltr" maxlength="128" autocomplete="off"></label>
+<label>رمز عبور دیتابیس<input id="password" dir="ltr" type="password" maxlength="512" autocomplete="new-password" required></label>
+<label>Schemaهای مجاز (با ویرگول جدا کنید)<input id="schemas" required dir="ltr" placeholder="sale, Store"></label></div>
+<label class="inline-check"><input id="enabled" type="checkbox" checked> منبع فعال باشد</label>
+<label id="tls-option" class="inline-check" hidden><input id="trust" type="checkbox"> عدم بررسی اعتبار گواهی سرور (فقط آزمون محلی؛ ناامن برای بهره‌برداری)</label>
+<p class="hint">برای هر منبع یک حساب SQL فقط با دسترسی‌های خواندن لازم ایجاد کنید. رمز در پاسخ سامانه نمایش داده نمی‌شود.</p>
+<button id="save" type="submit">ثبت منبع</button><button id="cancel" type="button" hidden>انصراف</button>
+</form></section>
+<p id="source-status" role="status"></p>
+<section><h2>منابع ثبت‌شده</h2><button id="refresh" type="button">به‌روزرسانی</button>
+<div class="scroll"><table><thead><tr><th>نام منبع</th><th>سرور</th><th>دیتابیس</th><th>Schemaها</th><th>وضعیت</th><th>آخرین آزمون اتصال</th><th>عملیات</th></tr></thead><tbody id="source-list"></tbody></table></div></section>
+</main><script type="module" src="/ui-assets/js/sources.js?v=20261223-sources1"></script></body></html>
