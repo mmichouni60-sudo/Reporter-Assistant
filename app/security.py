@@ -54,12 +54,13 @@ ROUTES = (
     ("POST", r"/api/data-sources/([^/]+)/catalog/[^/]+/objects/[^/]+/metrics", "metric_create"),
     ("PUT", r"/api/data-sources/([^/]+)/catalog/[^/]+/objects/[^/]+/metrics/[^/]+", "metric_edit"),
     ("PUT", r"/api/data-sources/([^/]+)/catalog/[^/]+/objects/[^/]+/metrics/[^/]+/decision", "metric_decide"),
+    ("POST", r"/api/data-sources/([^/]+)/catalog/[^/]+/objects/[^/]+/metrics/[^/]+/preview", "metric_preview"),
 )
 ROUTES = tuple((method, re.compile(pattern), action) for method, pattern, action in ROUTES)
 HEAVY = {"report_run": ("report", 12), "report_rerun": ("report", 12),
          "monthly_sales": ("dashboard", 30), "dashboard": ("dashboard", 30),
          "export_xlsx": ("export", 30), "diagnostics": ("diagnostics", 30), "source_test": ("source_test", 12), "catalog_scan": ("catalog_scan", 3), "relationship_generate": ("relationship_generate", 3),
-         "relationship_validate": ("relationship_validate", 6), "semantic_generate": ("semantic_generate", 3)}
+         "relationship_validate": ("relationship_validate", 6), "semantic_generate": ("semantic_generate", 3), "metric_preview": ("metric_preview", 6)}
 
 
 class RateLimiter:
@@ -147,7 +148,7 @@ def body_limit(action):
         return 64 * 1024
     if action == "export_xlsx":
         return 4 * 1024 * 1024
-    if action in ("login", "logout", "password_change", "user_create", "user_update", "user_reset", "source_create", "source_update", "source_test", "catalog_scan", "relationship_generate", "relationship_manual", "relationship_validate", "relationship_decide", "semantic_generate", "semantic_edit", "semantic_decide", "metric_create", "metric_edit", "metric_decide"):
+    if action in ("login", "logout", "password_change", "user_create", "user_update", "user_reset", "source_create", "source_update", "source_test", "catalog_scan", "relationship_generate", "relationship_manual", "relationship_validate", "relationship_decide", "semantic_generate", "semantic_edit", "semantic_decide", "metric_create", "metric_edit", "metric_decide", "metric_preview"):
         return 16 * 1024
     return 256 * 1024
 

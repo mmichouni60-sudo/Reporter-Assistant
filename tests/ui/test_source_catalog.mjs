@@ -36,6 +36,11 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
         else if(url.endsWith('/objects/1/semantics/1/decision')){const b=JSON.parse(options.body);assert.equal(b.expected_revision,2);semantic={...semantic,decision:b.decision,revision:3};data=semantic}
         else if(url.endsWith('/objects/1/semantics/1')){const b=JSON.parse(options.body);assert.equal(b.expected_revision,1);semantic={...semantic,...b,origin:'manual',decision:'pending',revision:2};data=semantic}
         else if(url.endsWith('/objects/1/semantics'))data={snapshot,current:true,name:'sale.Invoice',kind:'table',counts:semantic?{[semantic.decision]:1}:{},table:null,columns:[{ordinal:1,name:'Amount',type:'sys.decimal',semantic}]};
+        else if(url.endsWith('/objects/1/metrics/m1/preview')){
+            const body=JSON.parse(options.body);assert.deepEqual(body,{expected_revision:2,expected_context:'review-token',group_column:3,group_revision:4});
+            data={label:'فروش خالص',unit:'ریال',source_name:'DWH',table:'sale.Invoice',catalog_version:1,group_label:'وضعیت',calculation:'signed_sum',
+                executed_at:1760000000,local_tls_test:false,rows:[{group:'2',value:'1234567890123456789.1200',matched_rows:'42',non_null_rows:'40'}]};
+        }
         else if(url.endsWith('/objects/1/metrics/m1/decision')){
             const body=JSON.parse(options.body);assert.equal(body.decision,'approved');assert.equal(body.expected_context,'review-token');
             metric={...metric,decision:'approved',usable:true,revision:2};data=metric;
@@ -53,7 +58,7 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
             data={snapshot,current:true,name:'sale.Invoice',kind:'table',table:{decision:'approved',role:'fact',grain:'ردیف فاکتور'},
                 columns:[{ordinal:1,name:'Amount',can_sum:true,can_distinct:true,can_filter:true,can_sign:true,semantic},
                     {ordinal:2,name:'Is_Return',can_sum:false,can_distinct:false,can_filter:true,can_sign:true,semantic:{label:'برگشت',decision:'approved'}},
-                    {ordinal:3,name:'Status',can_sum:true,can_distinct:true,can_filter:true,can_sign:true,semantic:{label:'وضعیت',decision:'approved'}}],
+                    {ordinal:3,name:'Status',can_sum:true,can_distinct:true,can_filter:true,can_sign:true,can_group:true,semantic:{label:'وضعیت',decision:'approved',role:'status',revision:4}}],
                 metrics:metric?[metric]:[]};
         }
         else if(url.includes('/objects?'))data={snapshot,total:1,offset:0,limit:50,objects:[{object_no:1,schema_name:'sale',object_name:'Invoice',kind:'table',column_count:1,key_count:0,fk_count:0}]};
@@ -134,6 +139,17 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
     await card.children.at(-1).children[1].fire('click');
     assert.equal(metric.usable,true);
     assert.match(elements['metric-rows'].children[0].children[1].textContent,/آماده استفاده/);
+    const preview=elements['metric-rows'].children[0].children.at(-1);
+    assert.equal(preview.children[0].textContent,'پیش‌نمایش زنده گزارش');
+    const group=preview.children[2].children[0];
+    assert.equal(group.children[1].value,'3');
+    group.value='3';
+    await preview.children[3].fire('click');
+    assert.match(preview.children[4].textContent,/مستقیماً/);
+    const result=preview.children[5],table=result.children[2].children[0];
+    assert.equal(table.children[1].children[0].children[1].textContent,'۱٬۲۳۴٬۵۶۷٬۸۹۰٬۱۲۳٬۴۵۶٬۷۸۹٫۱۲۰۰');
+    await group.fire('change');
+    assert.equal(result.children.length,0);
     await elements['metric-semantic'].fire('click');
     assert.equal(elements['metric-section'].hidden,true);
     assert.equal(elements['semantic-section'].hidden,false);

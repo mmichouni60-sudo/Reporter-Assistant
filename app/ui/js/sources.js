@@ -396,7 +396,7 @@ async function loadMetrics(){
     for(const m of data.metrics){
         const item=node('article');item.className='metric-item';
         item.append(node('h3',m.label));
-        const status=m.usable?'تأیید مدیر؛ آماده استفاده در مرحله بعد':m.decision==='approved'?'تأیید قبلی معتبر نیست؛ بازبینی لازم است':relationDecisions[m.decision];
+        const status=m.usable?'تأیید مدیر؛ آماده استفاده در پیش‌نمایش زنده':m.decision==='approved'?'تأیید قبلی معتبر نیست؛ بازبینی لازم است':relationDecisions[m.decision];
         item.append(node('p',status+' | '+metricCalcs[m.calculation]+(m.unit?' | واحد: '+m.unit:'')));
         item.append(node('strong',m.preview.formula));
         if(m.preview.filters.length)item.append(node('p','شروط: '+m.preview.filters.join(' و ')));
@@ -420,8 +420,64 @@ async function loadMetrics(){
             if(m.decision!=='pending')add('بازگشت به بررسی',()=>decide('pending'));
             item.append(actions);
         }
+        if(m.usable&&data.current)item.append(previewPanel(m,data));
         list.append(item);
     }
+}
+function exactNumber(value){
+    if(value===null)return '—';
+    const [integer,fraction]=String(value).split('.');
+    return (integer.replace(/\B(?=(\d{3})+(?!\d))/g,'٬')+(fraction===undefined?'':'٫'+fraction))
+        .replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+}
+function previewPanel(metric,data){
+    const panel=node('div');panel.className='metric-preview';
+    panel.append(node('h4','پیش‌نمایش زنده گزارش'));
+    const hint=node('p','کل ردیف‌های مشمول شاخص، بدون محدودیت تاریخ. فقط همین جدول؛ تازگی و کامل بودن داده‌ها تأیید نشده است.');hint.className='hint';panel.append(hint);
+    const label=node('label','تفکیک گزارش'),group=node('select');
+    // Only server-approved low-cardinality roles are offered. The server independently rechecks.
+    const all=node('option','بدون تفکیک (جمع کل / تعداد کل)');all.value='';group.append(all);
+    const groups=data.columns.filter(c=>c.can_group);
+    for(const c of groups){const opt=node('option',c.semantic.label+' ('+c.name+')');opt.value=String(c.ordinal);group.append(opt)}
+    label.append(group);panel.append(label);
+    const button=node('button','اجرای آزمایشی گزارش');button.type='button';
+    const available=keyReady&&catalogSource.last_test_status==='connected'&&(!catalogSource.trust_server_certificate||allowTls);
+    button.disabled=!available;
+    const message=node('p');message.setAttribute?.('role','status');
+    if(!available)message.textContent='ابتدا اتصال منبع و تنظیم گواهی را بررسی کنید.';
+    const output=node('div');output.className='metric-preview-result';
+    panel.append(button,message,output);
+    group.addEventListener('change',()=>{output.replaceChildren();if(available)message.textContent=''});
+    button.addEventListener('click',()=>run(async()=>{
+        output.replaceChildren();button.disabled=true;group.disabled=true;
+        const selected=groups.find(c=>String(c.ordinal)===group.value);
+        try{
+            const body={expected_revision:metric.revision,expected_context:metric.review_context,
+                group_column:selected?.ordinal??null,group_revision:selected?.semantic.revision??null};
+            const result=await accountRequest(metricsBase()+'/'+encodeURIComponent(metric.id)+'/preview',{method:'POST',body});
+            output.append(node('h4',result.label+' | '+(result.group_label?'به تفکیک '+result.group_label:'کل ردیف‌های مشمول')));
+            const stamp=node('p',result.source_name+' | '+result.table+' | نسخه '+result.catalog_version+' | '+date.format(new Date(result.executed_at*1000)));
+            stamp.className='hint';output.append(stamp);
+            if(result.local_tls_test){const warning=node('p','اتصال آزمایشی محلی بدون اعتبارسنجی گواهی؛ مناسب بهره‌برداری نیست.');warning.className='warning';output.append(warning)}
+            const scroll=node('div');scroll.className='scroll';const table=node('table'),head=node('thead'),hr=node('tr'),tbody=node('tbody');
+            const hasValue=result.calculation!=='count_rows';
+            for(const title of [result.group_label||'محدوده',result.label+(result.unit?' ('+result.unit+')':''),'ردیف مشمول',...(hasValue?['ردیف با مقدار غیرتهی']:[])]){
+                const th=node('th',title);th.scope='col';hr.append(th);
+            }
+            head.append(hr);
+            for(const r of result.rows){
+                const tr=node('tr');
+                tr.append(node('td',result.group_label?(r.group===null?'بدون مقدار':r.group):'کل'));
+                for(const v of [r.value,r.matched_rows,...(hasValue?[r.non_null_rows]:[])]){const td=node('td',exactNumber(v));td.className='numeric';tr.append(td)}
+                tbody.append(tr);
+            }
+            table.append(head,tbody);scroll.append(table);output.append(scroll);
+            if(!result.rows.length)output.append(node('p','هیچ ردیف مشمولی یافت نشد.'));
+            output.append(node('p','— در ستون شاخص به معنی نبود مقدار قابل جمع است، نه صفر؛ شمارش ردیف‌ها به معنی تعداد فاکتور نیست مگر دانه‌بندی همین باشد.'));
+            return 'نتیجه مستقیماً از منبع داده خوانده شد.';
+        }finally{button.disabled=!available;group.disabled=false}
+    },message));
+    return panel;
 }
 function metricValues(id,ordinal){
     const c=metricData.columns.find(c=>c.ordinal===ordinal);

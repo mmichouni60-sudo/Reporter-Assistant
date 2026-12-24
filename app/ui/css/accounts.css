@@ -46,3 +46,10 @@ body[data-role=viewer] [data-analyst-only]{display:none!important}
 #metric-section .metric-item ul{padding-inline-start:20px}
 #metric-section h4{margin-bottom:4px}
 #metric-section .accounts-grid{gap:10px}
+
+#metric-section .metric-preview{margin-top:16px;padding:12px;border-top:1px solid #dce3ed;background:#f8fafc;border-radius:8px}
+#metric-section .metric-preview label{display:block;max-width:440px;margin:10px 0}
+#metric-section .metric-preview select{display:block;width:100%;margin-top:4px}
+#metric-section .metric-preview-result .numeric{direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums;white-space:nowrap}
+#metric-section .metric-preview-result p{font-size:12px;color:#475569}
+#metric-section .metric-preview-result .warning{color:#92400e}

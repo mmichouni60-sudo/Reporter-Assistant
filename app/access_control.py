@@ -81,7 +81,8 @@ def require(permission):
         principal = authenticate(request)
         if permission not in PERMISSIONS.get(principal.role, ()):
             raise HTTPException(403, "سطح دسترسی کافی ندارید.")
-        if getattr(request.state, "verified_license", None) is not None and permission in ("assistant","dashboard","export"):
+        if getattr(request.state, "verified_license", None) is not None and (permission in ("assistant","dashboard","export")
+                or (permission == "sources" and getattr(request.state,"audit_action",None) == "metric_preview")):
             usage = _operation(lambda store: store.license_status())
             if usage.get("over_limit"):
                 raise HTTPException(403, "تعداد حساب‌های فعال بیش از سقف لایسنس است؛ مدیر باید حساب‌ها را کاهش دهد.")

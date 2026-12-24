@@ -1,7 +1,7 @@
 """Reviewed business metric definitions, scoped to one catalog object/version.
 
-No SQL execution, free SQL, operational data or AI in this layer. A future query
-compiler must consume only current approved definitions and bind literal values.
+No SQL execution, free SQL, operational data or AI in this layer. The separate
+preview compiler consumes only current approved definitions and binds literals.
 """
 from contextlib import closing
 from decimal import Decimal
@@ -96,6 +96,16 @@ def _name(value):
 
 def _type(c):
     return c["type"].lower() if c.get("type_schema")=="sys" else ""
+
+
+def can_group(c, semantic):
+    """Only explicit reviewed categories/statuses/flags, not identifiers or free text."""
+    typ = _type(c)
+    return bool(semantic and semantic["decision"] == "approved"
+                and semantic["role"] in {"category","status","flag"}
+                and not c.get("computed")
+                and (typ in INT_RANGES or
+                     (typ in TEXT_TYPES and 0 < c.get("max_length_bytes",0) <= 512)))
 
 
 def _column(columns,ordinal):
@@ -279,7 +289,8 @@ class MetricStore:
                     "table":sem.get(0),"columns":[{"ordinal":c["ordinal"],"name":c["name"],"type":c["type_schema"]+"."+c["type"],
                     "can_sum":_type(c) in EXACT_NUMERIC,"can_distinct":_type(c) in DISTINCT_TYPES and (_type(c) not in TEXT_TYPES or c["max_length_bytes"]>0),
                     "can_filter":_type(c) in FILTER_TYPES and (_type(c) not in TEXT_TYPES or c["max_length_bytes"]>0),
-                    "can_sign":_type(c) in set(INT_RANGES)|{"decimal","numeric"},"semantic":sem.get(c["ordinal"])} for c in obj["columns"]],
+                    "can_sign":_type(c) in set(INT_RANGES)|{"decimal","numeric"},
+                    "can_group":can_group(c,sem.get(c["ordinal"])),"semantic":sem.get(c["ordinal"])} for c in obj["columns"]],
                     "metrics":metrics}
 
     def save(self,sid,snapshot_id,object_no,spec,metric_id=None):

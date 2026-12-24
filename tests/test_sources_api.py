@@ -214,3 +214,22 @@ class SourceApiTests(TestCase):
         self.login("viewer")
         self.assertEqual(self.client.get(path).status_code,403)
         self.assertEqual(self.client.post(path,headers=HEADERS,json=signed_spec().model_dump()).status_code,403)
+
+    def test_metric_preview_api_requires_admin_csrf_and_audit_no_data(self):
+        account_store().create("analyst","Analyst",PASSWORD,"analyst")
+        path="/api/data-sources/"+"a"*32+"/catalog/"+"b"*32+"/objects/1/metrics/"+"c"*32+"/preview"
+        body={"expected_revision":2,"expected_context":"d"*64}
+        with patch("app.source_api.SourcePreview.run",return_value={"rows":[{"value":"98765432123456789"}]}) as run:
+            self.assertEqual(self.client.post(path,json=body,headers=HEADERS).status_code,401)
+            for role in ("viewer","analyst"):
+                self.login(role)
+                self.assertEqual(self.client.post(path,json=body,headers=HEADERS).status_code,403)
+            self.login()
+            self.assertEqual(self.client.post(path,json=body).status_code,403)
+            self.assertEqual(self.client.post(path,json=body|{"sql":"not allowed"},headers=HEADERS).status_code,422)
+            run.assert_not_called()
+            self.assertEqual(self.client.post(path,json=body,headers=HEADERS).json()["rows"][0]["value"],"98765432123456789")
+            run.assert_called_once()
+        events=audit_store().list()["events"]
+        self.assertTrue(any(e["action"]=="metric_preview" and e["target_id"]=="c"*32 and e["outcome"]=="success" for e in events))
+        self.assertNotIn("98765432123456789",str(events))

@@ -8,6 +8,7 @@ from app.source_catalog import CatalogStore, CatalogReadError
 from app.source_relationships import RelationshipStore, ManualRelation, Decision
 from app.source_semantics import SemanticStore, SemanticEdit
 from app.source_metrics import MetricStore, MetricEdit, MetricDecision
+from app.source_reports import SourcePreview, PreviewRequest, PreviewUnavailable
 from app.access_control import require
 from app.data_sources import (SourceInput, SourceConflict, SourceNotFound, SourceUnavailable, source_store)
 
@@ -21,7 +22,7 @@ def operation(fn):
         raise HTTPException(409, str(exc)) from exc
     except SourceNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
-    except CatalogReadError as exc:
+    except (CatalogReadError, PreviewUnavailable) as exc:
         raise HTTPException(503, str(exc)) from exc
     except (SourceUnavailable, OSError, sqlite3.Error) as exc:
         raise HTTPException(503, "ذخیره‌سازی منابع داده یا کلید رمزگذاری در دسترس نیست.") from exc
@@ -185,3 +186,11 @@ def decide_metric(source_id: str,snapshot_id: str,metric_id: str,spec: MetricDec
     result=operation(lambda store: MetricStore(store).decide(source_id,snapshot_id,object_no,metric_id,spec))
     request.state.audit_target=result["id"]
     return result
+
+
+@router.post("/{source_id}/catalog/{snapshot_id}/objects/{object_no}/metrics/{metric_id}/preview")
+def preview_metric(source_id: str,snapshot_id: str,metric_id: str,spec: PreviewRequest,request: Request,
+                   object_no: int = Path(...,ge=1,le=10000)):
+    request.state.audit_target=metric_id
+    return operation(lambda store: SourcePreview(store).run(source_id,snapshot_id,object_no,metric_id,spec,
+                      allow_untrusted=local_tls_allowed(request)))
