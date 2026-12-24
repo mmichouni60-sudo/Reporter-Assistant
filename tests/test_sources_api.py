@@ -153,3 +153,30 @@ class SourceApiTests(TestCase):
         self.login("viewer")
         self.assertEqual(self.client.get(path).status_code,403)
         self.assertEqual(self.client.post(endpoint+"/validate",headers=HEADERS).status_code,403)
+
+    def test_semantics_admin_review_edit_and_audit(self):
+        from test_source_semantics import data
+        self.login()
+        item=self.client.post("/api/data-sources",headers=HEADERS,json=BODY|{"schemas":["sale","other"]}).json()
+        uri="/api/data-sources/"+item["id"]
+        with patch("app.data_sources.probe",return_value=True):
+            self.client.post(uri+"/test",headers=HEADERS)
+        with patch("app.source_catalog.read_catalog",return_value=data()):
+            snap=self.client.post(uri+"/catalog/scan",headers=HEADERS).json()["snapshot"]["id"]
+        path=uri+"/catalog/"+snap
+        generate=path+"/semantics/generate";obj=path+"/objects/1/semantics";column=obj+"/3"
+        self.assertEqual(self.client.post(generate).status_code,403)
+        self.assertEqual(self.client.post(generate,headers=HEADERS).status_code,200)
+        result=self.client.get(obj).json()
+        self.assertEqual(result["columns"][2]["semantic"]["role"],"amount")
+        spec={"label":"مبلغ خالص","role":"amount","unit":"ریال","expected_revision":1}
+        self.assertEqual(self.client.put(column,json=spec).status_code,403)
+        saved=self.client.put(column,json=spec,headers=HEADERS)
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertEqual(self.client.put(column+"/decision",headers=HEADERS,json={"decision":"approved","expected_revision":2}).status_code,200)
+        self.assertEqual(self.client.put(column,json=spec,headers=HEADERS).status_code,409)
+        self.assertTrue(any(e["action"]=="semantic_decide" and e["target_id"]==saved.json()["id"] for e in audit_store().list()["events"]))
+        self.assertNotIn("مبلغ خالص",str(audit_store().list()))
+        self.login("viewer")
+        self.assertEqual(self.client.get(obj).status_code,403)
+        self.assertEqual(self.client.post(generate,headers=HEADERS).status_code,403)

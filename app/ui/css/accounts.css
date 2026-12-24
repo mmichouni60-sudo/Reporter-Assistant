@@ -24,3 +24,9 @@ body[data-role=viewer] [data-analyst-only]{display:none!important}
 @media print{.account-sidebar{display:none!important}}
 
 .accounts-main [hidden]{display:none!important}
+
+#semantic-section td {white-space:normal; overflow-wrap:anywhere; vertical-align:top}
+#semantic-section td:nth-child(1),#semantic-section td:nth-child(2){min-width:110px}
+#semantic-section td:nth-child(3),#semantic-section td:nth-child(5){min-width:155px}
+#semantic-section td:last-child{min-width:130px}
+#semantic-section button{white-space:normal}

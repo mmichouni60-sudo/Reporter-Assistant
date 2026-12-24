@@ -164,6 +164,10 @@ class DeploymentTests(TestCase):
                                pairs=[{"source":"ProdID","target":"ID"}])
         rid=relationships.manual(item["id"],snap["id"],mapping)["id"]
         relationships.decide(item["id"],snap["id"],rid,Decision(decision="rejected",expected_revision=1))
+        from app.source_semantics import SemanticStore, SemanticEdit
+        semantics=SemanticStore(sources)
+        saved=semantics.edit(item["id"],snap["id"],1,0,SemanticEdit(label="داده تجاری",role="other",expected_revision=0))
+        semantics.decide(item["id"],snap["id"],1,0,Decision(decision="approved",expected_revision=saved["revision"]))
         backup=self.backup()
         self.assertFalse((backup/key.name).exists())
         recovered=recover_backup(backup,self.root/"catalog-recovered")
@@ -172,3 +176,5 @@ class DeploymentTests(TestCase):
         self.assertEqual(restored.objects(item["id"],snap["id"])["total"],3)
         restored_relations=RelationshipStore(SourceStore(recovered/"data_sources.sqlite3",key))
         self.assertEqual(restored_relations.list(item["id"],snap["id"],decision="rejected")["relationships"][0]["id"],rid)
+        restored_semantics=SemanticStore(SourceStore(recovered/"data_sources.sqlite3",key))
+        self.assertEqual(restored_semantics.object(item["id"],snap["id"],1)["table"]["decision"],"approved")

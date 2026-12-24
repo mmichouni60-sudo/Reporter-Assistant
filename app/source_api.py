@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query, Path
 from typing import Literal
 from app.source_catalog import CatalogStore, CatalogReadError
 from app.source_relationships import RelationshipStore, ManualRelation, Decision
+from app.source_semantics import SemanticStore, SemanticEdit
 from app.access_control import require
 from app.data_sources import (SourceInput, SourceConflict, SourceNotFound, SourceUnavailable, source_store)
 
@@ -128,3 +129,29 @@ def validate_relationship(source_id: str,snapshot_id: str,relation_id: str,reque
 def decide_relationship(source_id: str,snapshot_id: str,relation_id: str,spec: Decision,request: Request):
     request.state.audit_target=relation_id
     return operation(lambda store: RelationshipStore(store).decide(source_id,snapshot_id,relation_id,spec))
+
+
+@router.post("/{source_id}/catalog/{snapshot_id}/semantics/generate")
+def generate_semantics(source_id: str,snapshot_id: str):
+    return operation(lambda store: SemanticStore(store).generate(source_id,snapshot_id))
+
+
+@router.get("/{source_id}/catalog/{snapshot_id}/objects/{object_no}/semantics")
+def semantic_object(source_id: str,snapshot_id: str,object_no: int = Path(...,ge=1,le=10000)):
+    return operation(lambda store: SemanticStore(store).object(source_id,snapshot_id,object_no))
+
+
+@router.put("/{source_id}/catalog/{snapshot_id}/objects/{object_no}/semantics/{ordinal}")
+def edit_semantic(source_id: str,snapshot_id: str,spec: SemanticEdit,request: Request,
+                  object_no: int = Path(...,ge=1,le=10000),ordinal: int = Path(...,ge=0,le=2147483647)):
+    result=operation(lambda store: SemanticStore(store).edit(source_id,snapshot_id,object_no,ordinal,spec))
+    request.state.audit_target=result["id"]
+    return result
+
+
+@router.put("/{source_id}/catalog/{snapshot_id}/objects/{object_no}/semantics/{ordinal}/decision")
+def decide_semantic(source_id: str,snapshot_id: str,spec: Decision,request: Request,
+                    object_no: int = Path(...,ge=1,le=10000),ordinal: int = Path(...,ge=0,le=2147483647)):
+    result=operation(lambda store: SemanticStore(store).decide(source_id,snapshot_id,object_no,ordinal,spec))
+    request.state.audit_target=result["id"]
+    return result

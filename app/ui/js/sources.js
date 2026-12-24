@@ -7,6 +7,7 @@ const date=new Intl.DateTimeFormat('fa-IR-u-ca-persian',{dateStyle:'short',timeS
 let selected=null,busy=false,keyReady=false,allowTls=false;
 let catalogSource=null,catalogSnapshots=[],catalogOffset=0,catalogFilters={};
 let relationOffset=0,relationFilters={};
+let semanticObjectNo=null,semanticTarget=null;
 const pageSize=50;
 function reset(){
     selected=null;el('source-form').reset();el('password').required=true;el('password').placeholder='';
@@ -27,7 +28,7 @@ async function refresh(){
     el('current-source').textContent=result.current.configured?result.current.server+' | '+result.current.database:'تنظیمات اتصال فعلی کامل نیست.';
     el('source-key').textContent=keyReady?'کلید رمزگذاری منابع موجود است.':'کلید رمزگذاری آماده نیست؛ مدیر نصب باید دستور init-key را روی سرور اجرا کند.';
     el('tls-option').hidden=!allowTls;
-    catalogSource=null;el('catalog-section').hidden=true;el('relation-section').hidden=true;
+    catalogSource=null;el('catalog-section').hidden=true;el('relation-section').hidden=true;hideSemantics();
     const list=el('source-list');list.replaceChildren();
     for(const source of result.sources){
         const tr=node('tr'),actions=node('td'),editButton=node('button','ویرایش'),test=node('button','آزمون اتصال'),catalog=node('button','کاتالوگ');
@@ -73,7 +74,7 @@ function option(value,label){const item=node('option',label);item.value=value;re
 function textRow(parent,text){parent.append(node('p',text))}
 async function openCatalog(source){
     catalogSource=source;el('catalog-source-name').textContent=source.name;
-    el('catalog-section').hidden=false;el('catalog-content').hidden=true;el('catalog-detail').hidden=true;el('relation-section').hidden=true;
+    el('catalog-section').hidden=false;el('catalog-content').hidden=true;el('catalog-detail').hidden=true;el('relation-section').hidden=true;hideSemantics();
     const canScan=source.enabled&&keyReady&&source.last_test_status==='connected'&&(!source.trust_server_certificate||allowTls);
     el('catalog-scan').disabled=!canScan;
     el('catalog-scan-hint').textContent=canScan?'برای ایجاد یا به‌روزرسانی کاتالوگ اسکن را اجرا کنید.':'برای اسکن، منبع فعال، کلید موجود، آزمون اتصال موفق و سیاست TLS معتبر لازم است.';
@@ -100,17 +101,17 @@ function showSummary(s){
     el('catalog-warning').textContent=warnings.join(' | ');
 }
 async function selectVersion(){
-    el('relation-section').hidden=true;
+    el('relation-section').hidden=true;hideSemantics();el('semantic-generation-status').textContent='';
     const s=catalogSnapshots.find(s=>s.id===el('catalog-version').value);
     if(!s)return;
     const schemas=el('catalog-schema');schemas.replaceChildren(option('','همه'));
     for(const schema of s.resolved_schemas)schemas.append(option(schema,schema));
     schemas.value='';el('catalog-kind').value='';el('catalog-query').value='';
     catalogOffset=0;catalogFilters={};
-    showSummary(s);await loadObjects();
+    showSummary(s);el('semantic-generate').disabled=s.stale||!catalogSource.enabled||s.id!==catalogSnapshots[0]?.id;await loadObjects();
 }
 async function loadObjects(){
-    el('catalog-detail').hidden=true;el('catalog-objects').replaceChildren();
+    hideSemantics();el('catalog-detail').hidden=true;el('catalog-objects').replaceChildren();
     el('catalog-prev').disabled=el('catalog-next').disabled=true;el('catalog-pagination').textContent='';
     const params=new URLSearchParams({...catalogFilters,offset:String(catalogOffset),limit:String(pageSize)});
     const data=await accountRequest(versionPath()+'/objects?'+params);
@@ -119,7 +120,9 @@ async function loadObjects(){
     for(const o of data.objects){
         const tr=node('tr'),actions=node('td'),detail=node('button','ستون‌ها و کلیدها');detail.type='button';
         detail.addEventListener('click',()=>run(()=>showDetail(o.object_no),el('catalog-status')));
-        actions.append(detail);
+        const semantic=node('button','دانش معنایی');semantic.type='button';
+        semantic.addEventListener('click',()=>run(()=>openSemantic(o.object_no),el('semantic-status')));
+        actions.append(detail,semantic);
         for(const v of [o.schema_name,o.object_name,o.kind==='table'?'جدول':'View',o.column_count,o.key_count,o.fk_count])tr.append(node('td',v));
         tr.append(actions);list.append(tr);
     }
@@ -164,7 +167,7 @@ const relationBase=()=>versionPath()+'/relationships';
 const relationOrigins={declared:'رسمی',suggested:'پیشنهادی',manual:'دستی'};
 const relationDecisions={pending:'در انتظار بررسی',approved:'تأیید مدیر',rejected:'ردشده'};
 async function openRelations(){
-    el('relation-section').hidden=false;el('relation-title').textContent=catalogSource.name+'، نسخه '+catalogSnapshots.find(s=>s.id===el('catalog-version').value)?.version;
+    hideSemantics();el('relation-section').hidden=false;el('relation-title').textContent=catalogSource.name+'، نسخه '+catalogSnapshots.find(s=>s.id===el('catalog-version').value)?.version;
     el('relation-origin').value='';el('relation-decision').value='';el('relation-query').value='';
     relationOffset=0;relationFilters={};
     for(const id of ['from','to','source-cols','target-cols'])el('relation-manual-'+id).value='';
@@ -240,4 +243,70 @@ el('relation-manual-form').addEventListener('submit',e=>{e.preventDefault();retu
     relationOffset=0;relationFilters={origin:'manual'};el('relation-origin').value='manual';el('relation-decision').value='';el('relation-query').value='';
     await loadRelations();return result.created?'رابطه دستی ثبت شد؛ آزمون نمونه لازم است.':'این رابطه قبلاً ثبت شده است؛ فیلتر را به همه تغییر دهید.';
 },el('relation-status'))});
+const tableRoles={fact:'رویداد / Fact',dimension:'بُعد',lookup:'مرجع',bridge:'واسط',other:'سایر / نامشخص'};
+const columnRoles={identifier:'شناسه',reference:'کلید ارجاع',date:'تاریخ',date_key:'کلید تاریخ',amount:'مبلغ / قیمت',quantity:'مقدار / تعداد',unit:'واحد',status:'وضعیت',flag:'نشانگر',category:'طبقه‌بندی',description:'توصیفی',percentage:'درصد',other:'سایر / نامشخص'};
+function hideSemantics(){
+    semanticObjectNo=null;semanticTarget=null;el('semantic-section').hidden=true;el('semantic-form').hidden=true;
+}
+const semanticBase=()=>versionPath()+'/objects/'+semanticObjectNo+'/semantics';
+function editSemantic(target){
+    if(busy)return;
+    semanticTarget=target;
+    const saved=target.semantic,table=target.ordinal===0;
+    el('semantic-edit-title').textContent='ویرایش '+target.name;
+    const roles=table?tableRoles:columnRoles;
+    el('semantic-role').replaceChildren(...Object.entries(roles).map(([v,t])=>option(v,t)));
+    el('semantic-role').value=saved?.role||'other';
+    el('semantic-label').value=saved?.label||target.name.slice(0,150);
+    el('semantic-aliases').value=saved?.aliases.join(', ')||'';
+    el('semantic-unit').value=saved?.unit||'';el('semantic-grain').value=saved?.grain||'';
+    el('semantic-description').value=saved?.description||'';
+    el('semantic-unit-label').hidden=table;el('semantic-grain-label').hidden=!table;
+    el('semantic-form').hidden=false;el('semantic-form').scrollIntoView({block:'start'});
+}
+async function openSemantic(no){
+    el('relation-section').hidden=true;semanticObjectNo=no;el('semantic-section').hidden=false;
+    await loadSemantic();el('semantic-section').scrollIntoView({block:'start'});
+}
+async function loadSemantic(){
+    semanticTarget=null;el('semantic-form').hidden=true;el('semantic-rows').replaceChildren();
+    const data=await accountRequest(semanticBase());
+    el('semantic-title').textContent=data.name+' | نسخه '+data.snapshot.version;
+    el('semantic-summary').textContent='کل نسخه — در انتظار بررسی: '+(data.counts.pending||0)+' | تأیید: '+(data.counts.approved||0)+' | رد: '+(data.counts.rejected||0);
+    el('semantic-warning').textContent=data.current?'':'نسخه قدیمی یا منبع غیرفعال؛ فقط قابل مشاهده است.';
+    const targets=[{ordinal:0,name:data.name,type:data.kind,semantic:data.table},...data.columns];
+    for(const target of targets){
+        const tr=node('tr'),actions=node('td'),s=target.semantic,role=(target.ordinal===0?tableRoles:columnRoles)[s?.role];
+        for(const v of [target.name,target.type,s?s.label+' | '+role:'تعریف نشده',s?.unit||s?.grain||'—',
+            s?[s.description,s.aliases.join('، '),s.reason].filter(Boolean).join(' | '):'—',
+            s?(s.origin==='suggested'?'پیشنهادی':'دستی')+' | '+relationDecisions[s.decision]:'—'])tr.append(node('td',v));
+        const add=(name,disabled,fn)=>{const b=node('button',name);b.type='button';b.disabled=disabled;b.addEventListener('click',fn);actions.append(b)};
+        add('ویرایش',!data.current,()=>editSemantic(target));
+        const decide=decision=>run(async()=>{
+            await accountRequest(semanticBase()+'/'+target.ordinal+'/decision',{method:'PUT',body:{decision,expected_revision:s.revision}});
+            await loadSemantic();return 'تصمیم ذخیره شد.';
+        },el('semantic-status'));
+        if(s){
+            add('تأیید',!data.current||s.decision==='approved',()=>decide('approved'));
+            add('رد',!data.current||s.decision==='rejected',()=>decide('rejected'));
+            add('بازگشت به بررسی',!data.current||s.decision==='pending',()=>decide('pending'));
+        }
+        tr.append(actions);el('semantic-rows').append(tr);
+    }
+}
+el('semantic-generate').addEventListener('click',()=>run(async()=>{
+    const result=await accountRequest(versionPath()+'/semantics/generate',{method:'POST'});
+    if(semanticObjectNo!==null)await loadSemantic();
+    return result.added+' پیشنهاد جدید | کل: '+result.total+'؛ هیچ پیشنهاد خودکار تأیید نشده است.'+(result.truncated?' سقف پیشنهادها تکمیل شده؛ موارد دیگر را دستی تعریف کنید.':'');
+},el('semantic-generation-status')));
+el('semantic-cancel').addEventListener('click',()=>{if(!busy){semanticTarget=null;el('semantic-form').hidden=true}});
+el('semantic-form').addEventListener('submit',e=>{e.preventDefault();return run(async()=>{
+    if(!semanticTarget)return;
+    const target=semanticTarget,table=target.ordinal===0;
+    const body={label:el('semantic-label').value.trim(),role:el('semantic-role').value,description:el('semantic-description').value.trim(),
+        aliases:el('semantic-aliases').value.split(/[,،]/).map(s=>s.trim()).filter(Boolean),unit:table?'':el('semantic-unit').value.trim(),
+        grain:table?el('semantic-grain').value.trim():'',expected_revision:target.semantic?.revision||0};
+    await accountRequest(semanticBase()+'/'+target.ordinal,{method:'PUT',body});
+    await loadSemantic();return 'تعریف ذخیره شد؛ برای استفاده آینده تأیید مدیر لازم است.';
+},el('semantic-status'))});
 void run(refresh);
