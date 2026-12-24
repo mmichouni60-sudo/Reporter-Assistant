@@ -5,6 +5,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Request, Query, Path
 from typing import Literal
 from app.source_catalog import CatalogStore, CatalogReadError
+from app.source_relationships import RelationshipStore, ManualRelation, Decision
 from app.access_control import require
 from app.data_sources import (SourceInput, SourceConflict, SourceNotFound, SourceUnavailable, source_store)
 
@@ -82,7 +83,7 @@ def scan_catalog(source_id: str, request: Request):
 def catalog_objects(source_id: str, snapshot_id: str,
                     schema: str | None = Query(None,max_length=128),
                     kind: Literal["table","view"] | None = None,
-                    query: str | None = Query(None,max_length=128),
+                    query: str | None = Query(None,max_length=257),
                     offset: int = Query(0,ge=0,le=10000),
                     limit: int = Query(50,ge=1,le=100)):
     return operation(lambda store: CatalogStore(store).objects(source_id,snapshot_id,schema=schema,
@@ -92,3 +93,38 @@ def catalog_objects(source_id: str, snapshot_id: str,
 @router.get("/{source_id}/catalog/{snapshot_id}/objects/{object_no}")
 def catalog_object(source_id: str,snapshot_id: str,object_no: int = Path(...,ge=1,le=10000)):
     return operation(lambda store: CatalogStore(store).detail(source_id,snapshot_id,object_no))
+
+ 
+@router.get("/{source_id}/catalog/{snapshot_id}/relationships")
+def list_relationships(source_id: str,snapshot_id: str,
+                       origin: Literal["declared","suggested","manual"] | None = None,
+                       decision: Literal["pending","approved","rejected"] | None = None,
+                       query: str | None = Query(None,max_length=257),
+                       offset: int = Query(0,ge=0,le=10000),limit: int = Query(50,ge=1,le=100)):
+    return operation(lambda store: RelationshipStore(store).list(source_id,snapshot_id,origin=origin,
+                      decision=decision,query=query,offset=offset,limit=limit))
+
+
+@router.post("/{source_id}/catalog/{snapshot_id}/relationships/generate")
+def generate_relationships(source_id: str,snapshot_id: str):
+    return operation(lambda store: RelationshipStore(store).generate(source_id,snapshot_id))
+
+
+@router.post("/{source_id}/catalog/{snapshot_id}/relationships/manual")
+def manual_relationship(source_id: str,snapshot_id: str,spec: ManualRelation,request: Request):
+    result=operation(lambda store: RelationshipStore(store).manual(source_id,snapshot_id,spec))
+    request.state.audit_target=result["id"]
+    return result
+
+
+@router.post("/{source_id}/catalog/{snapshot_id}/relationships/{relation_id}/validate")
+def validate_relationship(source_id: str,snapshot_id: str,relation_id: str,request: Request):
+    request.state.audit_target=relation_id
+    return operation(lambda store: RelationshipStore(store).validate(source_id,snapshot_id,relation_id,
+                      allow_untrusted=local_tls_allowed(request)))
+
+
+@router.put("/{source_id}/catalog/{snapshot_id}/relationships/{relation_id}/decision")
+def decide_relationship(source_id: str,snapshot_id: str,relation_id: str,spec: Decision,request: Request):
+    request.state.audit_target=relation_id
+    return operation(lambda store: RelationshipStore(store).decide(source_id,snapshot_id,relation_id,spec))

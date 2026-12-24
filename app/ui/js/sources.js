@@ -6,6 +6,7 @@ const fields=['name','server','port','database','username','schemas'];
 const date=new Intl.DateTimeFormat('fa-IR-u-ca-persian',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Tehran'});
 let selected=null,busy=false,keyReady=false,allowTls=false;
 let catalogSource=null,catalogSnapshots=[],catalogOffset=0,catalogFilters={};
+let relationOffset=0,relationFilters={};
 const pageSize=50;
 function reset(){
     selected=null;el('source-form').reset();el('password').required=true;el('password').placeholder='';
@@ -26,7 +27,7 @@ async function refresh(){
     el('current-source').textContent=result.current.configured?result.current.server+' | '+result.current.database:'تنظیمات اتصال فعلی کامل نیست.';
     el('source-key').textContent=keyReady?'کلید رمزگذاری منابع موجود است.':'کلید رمزگذاری آماده نیست؛ مدیر نصب باید دستور init-key را روی سرور اجرا کند.';
     el('tls-option').hidden=!allowTls;
-    catalogSource=null;el('catalog-section').hidden=true;
+    catalogSource=null;el('catalog-section').hidden=true;el('relation-section').hidden=true;
     const list=el('source-list');list.replaceChildren();
     for(const source of result.sources){
         const tr=node('tr'),actions=node('td'),editButton=node('button','ویرایش'),test=node('button','آزمون اتصال'),catalog=node('button','کاتالوگ');
@@ -46,11 +47,11 @@ async function refresh(){
 }
 async function run(action,status=el('source-status')){
     if(busy)return;busy=true;el('save').disabled=true;el('refresh').disabled=true;status.textContent='در حال پردازش...';
-    for(const id of ['catalog-version','catalog-schema','catalog-kind','catalog-query','catalog-filter-submit'])el(id).disabled=true;
+    for(const id of ['catalog-version','catalog-schema','catalog-kind','catalog-query','catalog-filter-submit','relation-origin','relation-decision','relation-query','relation-filter-submit'])el(id).disabled=true;
     try{status.textContent=await action()||'فهرست به‌روز شد.'}
     catch(err){status.textContent=err.message}
     finally{busy=false;el('save').disabled=!keyReady;el('refresh').disabled=false;
-        for(const id of ['catalog-version','catalog-schema','catalog-kind','catalog-query','catalog-filter-submit'])el(id).disabled=false}
+        for(const id of ['catalog-version','catalog-schema','catalog-kind','catalog-query','catalog-filter-submit','relation-origin','relation-decision','relation-query','relation-filter-submit'])el(id).disabled=false}
 }
 el('refresh').addEventListener('click',()=>run(refresh));
 el('cancel').addEventListener('click',()=>{if(!busy)reset()});
@@ -72,7 +73,7 @@ function option(value,label){const item=node('option',label);item.value=value;re
 function textRow(parent,text){parent.append(node('p',text))}
 async function openCatalog(source){
     catalogSource=source;el('catalog-source-name').textContent=source.name;
-    el('catalog-section').hidden=false;el('catalog-content').hidden=true;el('catalog-detail').hidden=true;
+    el('catalog-section').hidden=false;el('catalog-content').hidden=true;el('catalog-detail').hidden=true;el('relation-section').hidden=true;
     const canScan=source.enabled&&keyReady&&source.last_test_status==='connected'&&(!source.trust_server_certificate||allowTls);
     el('catalog-scan').disabled=!canScan;
     el('catalog-scan-hint').textContent=canScan?'برای ایجاد یا به‌روزرسانی کاتالوگ اسکن را اجرا کنید.':'برای اسکن، منبع فعال، کلید موجود، آزمون اتصال موفق و سیاست TLS معتبر لازم است.';
@@ -99,6 +100,7 @@ function showSummary(s){
     el('catalog-warning').textContent=warnings.join(' | ');
 }
 async function selectVersion(){
+    el('relation-section').hidden=true;
     const s=catalogSnapshots.find(s=>s.id===el('catalog-version').value);
     if(!s)return;
     const schemas=el('catalog-schema');schemas.replaceChildren(option('','همه'));
@@ -158,4 +160,84 @@ el('catalog-filter').addEventListener('submit',e=>{
 });
 el('catalog-prev').addEventListener('click',()=>run(async()=>{catalogOffset=Math.max(0,catalogOffset-pageSize);await loadObjects()},el('catalog-status')));
 el('catalog-next').addEventListener('click',()=>run(async()=>{catalogOffset+=pageSize;await loadObjects()},el('catalog-status')));
+const relationBase=()=>versionPath()+'/relationships';
+const relationOrigins={declared:'رسمی',suggested:'پیشنهادی',manual:'دستی'};
+const relationDecisions={pending:'در انتظار بررسی',approved:'تأیید مدیر',rejected:'ردشده'};
+async function openRelations(){
+    el('relation-section').hidden=false;el('relation-title').textContent=catalogSource.name+'، نسخه '+catalogSnapshots.find(s=>s.id===el('catalog-version').value)?.version;
+    el('relation-origin').value='';el('relation-decision').value='';el('relation-query').value='';
+    relationOffset=0;relationFilters={};
+    for(const id of ['from','to','source-cols','target-cols'])el('relation-manual-'+id).value='';
+    el('relation-section').scrollIntoView({block:'start'});
+    await loadRelations();
+}
+function validationText(r){
+    const v=r.validation;
+    if(!v)return 'آزمون نشده';
+    if(v.status==='error')return 'خطای اجرا | '+formattedDate(r.validated_at);
+    const label=v.status==='sample_passed'?'نمونه موفق':v.status==='sample_failed'?'نمونه ناموفق':'نمونه ناکافی';
+    return label+' | کل: '+v.sampled_rows+' | NULL: '+v.null_rows+' | بدون تطابق: '+v.missing_rows+' | یک تطابق: '+v.matched_once_rows+' | چند تطابق: '+v.multiple_rows+' | '+formattedDate(r.validated_at);
+}
+async function loadRelations(){
+    const body=el('relation-rows');body.replaceChildren();
+    el('relation-prev').disabled=el('relation-next').disabled=true;el('relation-pagination').textContent='';
+    const data=await accountRequest(relationBase()+'?'+new URLSearchParams({...relationFilters,offset:String(relationOffset),limit:String(pageSize)}));
+    el('relation-generate').disabled=!data.current;el('relation-manual-form').hidden=!data.current;
+    const c=data.counts,d=data.decisions;
+    el('relation-summary').textContent='رسمی: '+(c.declared||0)+' | پیشنهادی: '+(c.suggested||0)+' | دستی: '+(c.manual||0)+' | تأیید مدیر: '+(d.approved||0)+' | ردشده: '+(d.rejected||0);
+    const warnings=[];
+    if(!data.current)warnings.push('نسخه تاریخی یا منبع غیرفعال؛ فقط قابل مشاهده است.');
+    if(!data.generation)warnings.push('هنوز شناسایی روابط اجرا نشده است.');
+    if(data.generation?.truncated)warnings.push('تعداد گزینه‌های پیشنهادی محدود شده است؛ رابطه‌های دیگر را دستی ثبت کنید.');
+    el('relation-warning').textContent=warnings.join(' | ');
+    const canValidate=data.current&&keyReady&&catalogSource.last_test_status==='connected'&&(!catalogSource.trust_server_certificate||allowTls);
+    for(const r of data.relationships){
+        const tr=node('tr'),actions=node('td');
+        const sourceCell=node('td'),targetCell=node('td');
+        sourceCell.append(node('strong',r.source_name),node('p',r.pairs.map(p=>p.source).join('، ')));
+        targetCell.append(node('strong',r.target_name),node('p',r.pairs.map(p=>p.target).join('، ')));
+        const score=relationOrigins[r.origin]+(r.origin==='suggested'?' | '+r.score:'');
+        tr.append(sourceCell,targetCell,node('td',score),node('td',r.reasons.join(' | ')),node('td',validationText(r)),node('td',relationDecisions[r.decision]));
+        function add(label,disabled,fn){const b=node('button',label);b.type='button';b.disabled=disabled;b.addEventListener('click',()=>run(fn,el('relation-status')));actions.append(b)}
+        const path=relationBase()+'/'+encodeURIComponent(r.id);
+        add('آزمون نمونه',!canValidate||r.source_kind!=='table'||r.target_kind!=='table'||r.pairs.length>4,async()=>{
+            let v;
+            try{v=await accountRequest(path+'/validate',{method:'POST'})}
+            catch(error){try{await loadRelations()}catch{}throw error}
+            await loadRelations();
+            return v.status==='sample_passed'?'نمونه موفق؛ برای ثبت دانش تأیید مدیر لازم است.':'نمونه ناموفق یا ناکافی؛ تعداد تطابق‌ها را بررسی کنید.';
+        });
+        const decide=async decision=>{
+            await accountRequest(path+'/decision',{method:'PUT',body:{decision,expected_revision:r.revision}});
+            await loadRelations();return 'تصمیم ذخیره شد.';
+        };
+        add('تأیید',!data.current||r.decision==='approved'||r.validation?.status!=='sample_passed',()=>decide('approved'));
+        add('رد',!data.current||r.decision==='rejected',()=>decide('rejected'));
+        add('بازگشت به بررسی',!data.current||r.decision==='pending',()=>decide('pending'));
+        tr.append(actions);body.append(tr);
+    }
+    const start=data.total?relationOffset+1:0,end=Math.min(relationOffset+data.relationships.length,data.total);
+    el('relation-pagination').textContent=start+' تا '+end+' از '+data.total;
+    el('relation-prev').disabled=relationOffset===0;el('relation-next').disabled=end>=data.total;
+}
+el('relation-open').addEventListener('click',()=>run(openRelations,el('relation-status')));
+el('relation-generate').addEventListener('click',()=>run(async()=>{
+    const result=await accountRequest(relationBase()+'/generate',{method:'POST'});
+    relationOffset=0;await loadRelations();return result.added+' رابطه جدید ذخیره شد؛ هیچ پیشنهادی خودکار تأیید نشده است.';
+},el('relation-status')));
+el('relation-filter').addEventListener('submit',e=>{e.preventDefault();return run(async()=>{
+    relationFilters=Object.fromEntries(['origin','decision','query'].map(k=>[k,el('relation-'+k).value]).filter(([,v])=>v));
+    relationOffset=0;await loadRelations();
+},el('relation-status'))});
+el('relation-prev').addEventListener('click',()=>run(async()=>{relationOffset=Math.max(0,relationOffset-pageSize);await loadRelations()},el('relation-status')));
+el('relation-next').addEventListener('click',()=>run(async()=>{relationOffset+=pageSize;await loadRelations()},el('relation-status')));
+el('relation-manual-form').addEventListener('submit',e=>{e.preventDefault();return run(async()=>{
+    const from=el('relation-manual-source-cols').value.split(/[,،]/).map(s=>s.trim());
+    const to=el('relation-manual-target-cols').value.split(/[,،]/).map(s=>s.trim());
+    if(from.length!==to.length||!from.length||from.length>4||from.some(s=>!s)||to.some(s=>!s))throw Error('۱ تا ۴ جفت ستون متناظر وارد کنید.');
+    const body={source_name:el('relation-manual-from').value.trim(),target_name:el('relation-manual-to').value.trim(),pairs:from.map((source,i)=>({source,target:to[i]}))};
+    const result=await accountRequest(relationBase()+'/manual',{method:'POST',body});
+    relationOffset=0;relationFilters={origin:'manual'};el('relation-origin').value='manual';el('relation-decision').value='';el('relation-query').value='';
+    await loadRelations();return result.created?'رابطه دستی ثبت شد؛ آزمون نمونه لازم است.':'این رابطه قبلاً ثبت شده است؛ فیلتر را به همه تغییر دهید.';
+},el('relation-status'))});
 void run(refresh);

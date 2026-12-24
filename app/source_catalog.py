@@ -243,8 +243,8 @@ class CatalogStore:
             if kind:
                 conditions.append("kind=?"); params.append(kind)
             if query:
-                conditions.append("(instr(lower(object_name),lower(?))>0 OR instr(lower(schema_name),lower(?))>0)")
-                params.extend((query,query))
+                conditions.append("instr(lower(schema_name || '.' || object_name),lower(?))>0")
+                params.append(query.strip())
             where=" AND ".join(conditions)
             total=db.execute(f"SELECT COUNT(*) FROM source_catalog_objects WHERE {where}",params).fetchone()[0]
             rows=db.execute(f"""SELECT object_no,schema_name,object_name,kind,column_count,key_count,fk_count

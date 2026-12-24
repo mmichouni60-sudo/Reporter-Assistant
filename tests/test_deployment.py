@@ -158,9 +158,17 @@ class DeploymentTests(TestCase):
         sources.init_key()
         item=sources.save(spec())
         snap=CatalogStore(sources)._save(item,example())["snapshot"]
+        from app.source_relationships import RelationshipStore, ManualRelation, Decision
+        relationships=RelationshipStore(sources)
+        mapping=ManualRelation(source_name="Sales.Invoice",target_name="dbo.Product",
+                               pairs=[{"source":"ProdID","target":"ID"}])
+        rid=relationships.manual(item["id"],snap["id"],mapping)["id"]
+        relationships.decide(item["id"],snap["id"],rid,Decision(decision="rejected",expected_revision=1))
         backup=self.backup()
         self.assertFalse((backup/key.name).exists())
         recovered=recover_backup(backup,self.root/"catalog-recovered")
         restored=CatalogStore(SourceStore(recovered/"data_sources.sqlite3",key))
         self.assertEqual(restored.list(item["id"])["snapshots"][0]["id"],snap["id"])
         self.assertEqual(restored.objects(item["id"],snap["id"])["total"],3)
+        restored_relations=RelationshipStore(SourceStore(recovered/"data_sources.sqlite3",key))
+        self.assertEqual(restored_relations.list(item["id"],snap["id"],decision="rejected")["relationships"][0]["id"],rid)

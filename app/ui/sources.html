@@ -32,10 +32,11 @@
 <div id="catalog-content" hidden>
 <label>نسخه کاتالوگ<select id="catalog-version"></select></label>
 <div id="catalog-summary" class="hint"></div><p id="catalog-warning" class="warning" role="status"></p>
+<button id="relation-open" type="button">روابط جداول</button>
 <form id="catalog-filter" class="accounts-grid">
 <label>Schema<select id="catalog-schema"><option value="">همه</option></select></label>
 <label>نوع شیء<select id="catalog-kind"><option value="">همه</option><option value="table">جدول</option><option value="view">View</option></select></label>
-<label>جست‌وجوی نام<input id="catalog-query" maxlength="128" dir="ltr"></label>
+<label>جست‌وجوی نام<input id="catalog-query" maxlength="257" dir="ltr" placeholder="Fact_Invoice یا sale.Fact_Invoice"></label>
 <div><button id="catalog-filter-submit" type="submit">جست‌وجو</button></div></form>
 <p id="catalog-pagination" class="hint"></p><button id="catalog-prev" type="button">صفحه قبل</button><button id="catalog-next" type="button">صفحه بعد</button>
 <div class="scroll"><table><thead><tr><th>Schema</th><th>نام شیء</th><th>نوع</th><th>ستون‌ها</th><th>کلیدها</th><th>روابط رسمی</th><th>جزئیات</th></tr></thead><tbody id="catalog-objects"></tbody></table></div>
@@ -45,4 +46,25 @@
 <h3>کلیدهای اصلی و یکتا</h3><div id="catalog-keys"></div>
 <h3>کلیدهای خارجی رسمی</h3><div id="catalog-fks"></div>
 </div></div></section>
-</main><script type="module" src="/ui-assets/js/sources.js?v=20261223-catalog1"></script></body></html>
+<section id="relation-section" hidden>
+<h2>روابط جداول — <span id="relation-title"></span></h2>
+<p class="hint">پیشنهادها از فراداده استخراج می‌شوند و امتیاز آن‌ها احتمال صحت نیست. آزمون نمونه با انتخاب شما تا ۲۰۰ ردیف مبدأ را بررسی می‌کند؛ مقادیر کلیدها نمایش یا ذخیره نمی‌شوند. زمان و هزینه SQL تضمین‌شده نیست؛ در زمان بار زیاد آزمون نکنید. حتی نمونه موفق اثبات رابطه کل دیتابیس نیست.</p>
+<button id="relation-generate" type="button">شناسایی روابط پیشنهادی</button>
+<p id="relation-status" role="status"></p><p id="relation-summary" class="hint"></p><p id="relation-warning" class="warning"></p>
+<form id="relation-manual-form" class="accounts-grid">
+<label>جدول مبدأ (Schema.Table)<input id="relation-manual-from" maxlength="257" dir="ltr" required placeholder="sale.Fact_Invoice"></label>
+<label>ستون‌های مبدأ (۱ تا ۴، با ویرگول)<input id="relation-manual-source-cols" maxlength="520" dir="ltr" required placeholder="Creation_Date_ID"></label>
+<label>جدول مقصد (Schema.Table)<input id="relation-manual-to" maxlength="257" dir="ltr" required placeholder="sale.Dim_Date"></label>
+<label>ستون‌های مقصد (به همان ترتیب)<input id="relation-manual-target-cols" maxlength="520" dir="ltr" required placeholder="MiladiDateKey"></label>
+<div><button id="relation-manual-submit" type="submit">ثبت رابطه دستی</button></div>
+</form>
+<form id="relation-filter" class="accounts-grid">
+<label>نوع رابطه<select id="relation-origin"><option value="">همه</option><option value="declared">رسمی</option><option value="suggested">پیشنهادی</option><option value="manual">دستی</option></select></label>
+<label>تصمیم مدیر<select id="relation-decision"><option value="">همه</option><option value="pending">در انتظار بررسی</option><option value="approved">تأیید مدیر</option><option value="rejected">ردشده</option></select></label>
+<label>جست‌وجو<input id="relation-query" maxlength="257" dir="ltr" placeholder="Fact_Invoice"></label>
+<div><button id="relation-filter-submit" type="submit">جست‌وجو</button></div></form>
+<p id="relation-pagination" class="hint"></p><button id="relation-prev" type="button">صفحه قبل</button><button id="relation-next" type="button">صفحه بعد</button>
+<div class="scroll"><table><thead><tr><th>مبدأ</th><th>مقصد</th><th>نوع و امتیاز</th><th>شواهد</th><th>نتیجه آزمون نمونه</th><th>تصمیم مدیر</th><th>عملیات</th></tr></thead><tbody id="relation-rows"></tbody></table></div>
+<p class="hint">روابط هر نسخه مستقل‌اند؛ در نسخه جدید خودکار تأیید نمی‌شوند. گزارش‌های فعلی هنوز از این روابط استفاده نمی‌کنند.</p>
+</section>
+</main><script type="module" src="/ui-assets/js/sources.js?v=20261224-relations1"></script></body></html>

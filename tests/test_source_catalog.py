@@ -193,3 +193,8 @@ class CatalogTests(TestCase):
         self.assertEqual(self.scan(source=tls,allow_untrusted=True)["snapshot"]["version"],1)
         disabled=self.sources.save(spec(name="Disabled",enabled=False))
         with self.assertRaises(SourceConflict): self.scan(source=disabled)
+
+    def test_search_schema_qualified_name(self):
+        self.check();snap=self.scan()["snapshot"];sid=self.source["id"]
+        self.assertEqual(self.store.objects(sid,snap["id"],query="sales.Invoice")["total"],1)
+        self.assertEqual(self.store.objects(sid,snap["id"],query="Sales")["total"],2)

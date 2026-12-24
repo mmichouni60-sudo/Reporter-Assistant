@@ -41,11 +41,17 @@ ROUTES = (
     ("GET", r"/api/data-sources/([^/]+)/catalog", "catalog_list"),
     ("POST", r"/api/data-sources/([^/]+)/catalog/scan", "catalog_scan"),
     ("GET", r"/api/data-sources/([^/]+)/catalog/[^/]+/objects(?:/[^/]+)?", "catalog_read"),
+    ("GET", r"/api/data-sources/([^/]+)/catalog/[^/]+/relationships", "relationship_list"),
+    ("POST", r"/api/data-sources/([^/]+)/catalog/[^/]+/relationships/generate", "relationship_generate"),
+    ("POST", r"/api/data-sources/([^/]+)/catalog/[^/]+/relationships/manual", "relationship_manual"),
+    ("POST", r"/api/data-sources/([^/]+)/catalog/[^/]+/relationships/[^/]+/validate", "relationship_validate"),
+    ("PUT", r"/api/data-sources/([^/]+)/catalog/[^/]+/relationships/[^/]+/decision", "relationship_decide"),
 )
 ROUTES = tuple((method, re.compile(pattern), action) for method, pattern, action in ROUTES)
 HEAVY = {"report_run": ("report", 12), "report_rerun": ("report", 12),
          "monthly_sales": ("dashboard", 30), "dashboard": ("dashboard", 30),
-         "export_xlsx": ("export", 30), "diagnostics": ("diagnostics", 30), "source_test": ("source_test", 12), "catalog_scan": ("catalog_scan", 3)}
+         "export_xlsx": ("export", 30), "diagnostics": ("diagnostics", 30), "source_test": ("source_test", 12), "catalog_scan": ("catalog_scan", 3), "relationship_generate": ("relationship_generate", 3),
+         "relationship_validate": ("relationship_validate", 6)}
 
 
 class RateLimiter:
@@ -131,7 +137,7 @@ def host_allowed(host):
 def body_limit(action):
     if action == "export_xlsx":
         return 4 * 1024 * 1024
-    if action in ("login", "logout", "password_change", "user_create", "user_update", "user_reset", "source_create", "source_update", "source_test", "catalog_scan"):
+    if action in ("login", "logout", "password_change", "user_create", "user_update", "user_reset", "source_create", "source_update", "source_test", "catalog_scan", "relationship_generate", "relationship_manual", "relationship_validate", "relationship_decide"):
         return 16 * 1024
     return 256 * 1024
 

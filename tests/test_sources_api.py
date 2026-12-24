@@ -127,3 +127,29 @@ class SourceApiTests(TestCase):
         self.assertEqual(result.status_code,503)
         self.assertNotIn(SECRET,result.text)
         self.assertEqual(self.client.get(uri+"/catalog").json()["snapshots"],[])
+
+    def test_relationship_admin_generate_validate_decide(self):
+        from test_source_relationships import fixture,good
+        self.login()
+        item=self.client.post("/api/data-sources",headers=HEADERS,json=BODY|{"schemas":["sale"]}).json()
+        uri="/api/data-sources/"+item["id"]
+        with patch("app.data_sources.probe",return_value=True):
+            self.client.post(uri+"/test",headers=HEADERS)
+        with patch("app.source_catalog.read_catalog",return_value=fixture()):
+            snap=self.client.post(uri+"/catalog/scan",headers=HEADERS).json()["snapshot"]["id"]
+        path=uri+"/catalog/"+snap+"/relationships"
+        self.assertEqual(self.client.post(path+"/generate").status_code,403)
+        self.assertEqual(self.client.post(path+"/generate",headers=HEADERS).status_code,200)
+        items=self.client.get(path+"?query=sale.Fact_Invoice").json()["relationships"]
+        self.assertTrue(items)
+        relation=items[0];rid=relation["id"]
+        endpoint=path+"/"+rid
+        self.assertEqual(self.client.put(endpoint+"/decision",headers=HEADERS,json={"decision":"approved","expected_revision":1}).status_code,409)
+        with patch("app.source_relationships.validate_live",return_value=good()):
+            self.assertEqual(self.client.post(endpoint+"/validate",headers=HEADERS).status_code,200)
+        self.assertEqual(self.client.put(endpoint+"/decision",headers=HEADERS,json={"decision":"approved","expected_revision":2}).status_code,200)
+        self.assertEqual(self.client.get(path+"?decision=approved").json()["total"],1)
+        self.assertTrue(any(e["action"]=="relationship_decide" and e["target_id"]==rid for e in audit_store().list()["events"]))
+        self.login("viewer")
+        self.assertEqual(self.client.get(path).status_code,403)
+        self.assertEqual(self.client.post(endpoint+"/validate",headers=HEADERS).status_code,403)
