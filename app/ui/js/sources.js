@@ -243,8 +243,15 @@ el('relation-manual-form').addEventListener('submit',e=>{e.preventDefault();retu
     relationOffset=0;relationFilters={origin:'manual'};el('relation-origin').value='manual';el('relation-decision').value='';el('relation-query').value='';
     await loadRelations();return result.created?'رابطه دستی ثبت شد؛ آزمون نمونه لازم است.':'این رابطه قبلاً ثبت شده است؛ فیلتر را به همه تغییر دهید.';
 },el('relation-status'))});
-const tableRoles={fact:'رویداد / Fact',dimension:'بُعد',lookup:'مرجع',bridge:'واسط',other:'سایر / نامشخص'};
-const columnRoles={identifier:'شناسه',reference:'کلید ارجاع',date:'تاریخ',date_key:'کلید تاریخ',amount:'مبلغ / قیمت',quantity:'مقدار / تعداد',unit:'واحد',status:'وضعیت',flag:'نشانگر',category:'طبقه‌بندی',description:'توصیفی',percentage:'درصد',other:'سایر / نامشخص'};
+const tableRoles={fact:'جدول رویدادها / تراکنش‌ها',dimension:'جدول اطلاعات توصیفی',lookup:'جدول مرجع / فهرست کدها',bridge:'جدول واسط ارتباط',other:'کاربرد نامشخص'};
+const tableRoleHelp={fact:'مانند فروش، خرید یا گردش انبار؛ معنی هر ردیف را مشخص کنید.',dimension:'مانند کالا، مشتری یا تاریخ؛ برای دسته‌بندی گزارش.',lookup:'فهرست کدها و عنوان‌های معتبر.',bridge:'برای مرتبط کردن موجودیت‌ها؛ کاردینالیتی باید بررسی شود.',other:'مدیر باید کاربرد واقعی جدول را تعیین کند.'};
+const columnRoles={identifier:'شناسه / کد',reference:'کلید اتصال به جدول دیگر',date:'تاریخ واقعی',date_key:'کلید اتصال به تقویم',amount:'مبلغ پولی',quantity:'مقدار قابل اندازه‌گیری',unit:'واحد اندازه‌گیری',status:'وضعیت / مرحله',flag:'شرط بله / خیر',category:'گروه‌بندی',description:'نام یا توضیح',percentage:'درصد',rate:'نرخ یا ضریب',unit_price:'مبلغ به ازای یک واحد',other:'کاربرد نامشخص'};
+const columnRoleHelp={identifier:'برای شناسایی؛ جمع عددی معنی ندارد.',reference:'برای اتصال؛ مسیر رابطه باید تأیید شود.',date:'برای فیلتر زمانی؛ تقویم باید مشخص شود.',date_key:'شناسه تاریخ است، نه مقدار قابل جمع.',amount:'واحد پول و فرمول تجمیع باید تعریف شود.',quantity:'واحد و قواعد جمع باید تعریف شود.',unit:'مانند عدد، کیلوگرم یا متر.',status:'کد وضعیت؛ معنی کدها را مشخص کنید.',flag:'معنی صفر و یک یا مقادیر دیگر را تعیین کنید.',category:'برای فیلتر یا دسته‌بندی نتایج.',description:'برای نمایش و جست‌وجو، نه جمع عددی.',percentage:'مقیاس درصد و روش محاسبه را مشخص کنید.',rate:'نرخ تبدیل یا ضریب؛ مستقیماً جمع نشود.',unit_price:'قیمت واحد؛ مستقیماً جمع نشود.',other:'معنی و کاربرد واقعی هنوز مشخص نیست.'};
+function semanticRoleHelp(){
+    const roles=semanticTarget?.ordinal===0?tableRoleHelp:columnRoleHelp;
+    el('semantic-role-help').textContent=roles[el('semantic-role').value]||'';
+}
+el('semantic-role').addEventListener('change',semanticRoleHelp);
 function hideSemantics(){
     semanticObjectNo=null;semanticTarget=null;el('semantic-section').hidden=true;el('semantic-form').hidden=true;
 }
@@ -256,7 +263,7 @@ function editSemantic(target){
     el('semantic-edit-title').textContent='ویرایش '+target.name;
     const roles=table?tableRoles:columnRoles;
     el('semantic-role').replaceChildren(...Object.entries(roles).map(([v,t])=>option(v,t)));
-    el('semantic-role').value=saved?.role||'other';
+    el('semantic-role').value=saved?.role||'other';semanticRoleHelp();
     el('semantic-label').value=saved?.label||target.name.slice(0,150);
     el('semantic-aliases').value=saved?.aliases.join(', ')||'';
     el('semantic-unit').value=saved?.unit||'';el('semantic-grain').value=saved?.grain||'';
@@ -274,30 +281,44 @@ async function loadSemantic(){
     el('semantic-title').textContent=data.name+' | نسخه '+data.snapshot.version;
     el('semantic-summary').textContent='کل نسخه — در انتظار بررسی: '+(data.counts.pending||0)+' | تأیید: '+(data.counts.approved||0)+' | رد: '+(data.counts.rejected||0);
     el('semantic-warning').textContent=data.current?'':'نسخه قدیمی یا منبع غیرفعال؛ فقط قابل مشاهده است.';
-    const targets=[{ordinal:0,name:data.name,type:data.kind,semantic:data.table},...data.columns];
+    const targets=[{ordinal:0,name:data.name,type:data.kind==='table'?'جدول':'نما',semantic:data.table},...data.columns];
     for(const target of targets){
-        const tr=node('tr'),actions=node('td'),s=target.semantic,role=(target.ordinal===0?tableRoles:columnRoles)[s?.role];
-        for(const v of [target.name,target.type,s?s.label+' | '+role:'تعریف نشده',s?.unit||s?.grain||'—',
-            s?[s.description,s.aliases.join('، '),s.reason].filter(Boolean).join(' | '):'—',
-            s?(s.origin==='suggested'?'پیشنهادی':'دستی')+' | '+relationDecisions[s.decision]:'—'])tr.append(node('td',v));
+        const tr=node('tr'),actions=node('td'),s=target.semantic,table=target.ordinal===0;
+        const roles=table?tableRoles:columnRoles,help=table?tableRoleHelp:columnRoleHelp;
+        const technical=node('td'),technicalName=node('span',target.name),physical=node('small',target.type);
+        technicalName.dir='ltr';technicalName.className='semantic-technical';physical.className='semantic-secondary';
+        technical.append(technicalName,physical);
+        const title=node('td'),name=node('strong',s?s.label:'نیازمند تعریف');title.append(name);
+        const use=node('td');use.append(node('span',s?roles[s.role]||'کاربرد نامشخص':'نامشخص'));
+        if(s){const explanation=node('small',help[s.role]||'');explanation.className='semantic-secondary';use.append(explanation)}
+        const details=node('td');
+        if(s?.description)details.append(node('p',s.description));
+        if(s?.aliases.length)details.append(node('p','مترادف: '+s.aliases.join('، ')));
+        if(s?.reason){const disclosure=node('details');disclosure.append(node('summary','دلیل تعریف'),node('p',s.reason));details.append(disclosure)}
+        if(!s)details.append(node('span','—'));
+        const state=node('td');
+        state.append(node('span',s?relationDecisions[s.decision]:'تعریف نشده'));
+        if(s){const origin=node('small',s.origin==='suggested'?'پیشنهاد سامانه':'تعریف دستی');origin.className='semantic-secondary';state.append(origin)}
+        tr.append(technical,title,use,node('td',s?.unit||s?.grain||'—'),details,state);
         const add=(name,disabled,fn)=>{const b=node('button',name);b.type='button';b.disabled=disabled;b.addEventListener('click',fn);actions.append(b)};
-        add('ویرایش',!data.current,()=>editSemantic(target));
+        if(data.current)add('ویرایش',false,()=>editSemantic(target));
         const decide=decision=>run(async()=>{
             await accountRequest(semanticBase()+'/'+target.ordinal+'/decision',{method:'PUT',body:{decision,expected_revision:s.revision}});
             await loadSemantic();return 'تصمیم ذخیره شد.';
         },el('semantic-status'));
-        if(s){
-            add('تأیید',!data.current||s.decision==='approved',()=>decide('approved'));
-            add('رد',!data.current||s.decision==='rejected',()=>decide('rejected'));
-            add('بازگشت به بررسی',!data.current||s.decision==='pending',()=>decide('pending'));
+        if(s&&data.current){
+            if(s.decision!=='approved')add('تأیید',false,()=>decide('approved'));
+            if(s.decision!=='rejected')add('رد',false,()=>decide('rejected'));
+            if(s.decision!=='pending')add('بازگشت به بررسی',false,()=>decide('pending'));
         }
+        if(!data.current)actions.append(node('span','فقط مشاهده'));
         tr.append(actions);el('semantic-rows').append(tr);
     }
 }
 el('semantic-generate').addEventListener('click',()=>run(async()=>{
     const result=await accountRequest(versionPath()+'/semantics/generate',{method:'POST'});
     if(semanticObjectNo!==null)await loadSemantic();
-    return result.added+' پیشنهاد جدید | کل: '+result.total+'؛ هیچ پیشنهاد خودکار تأیید نشده است.'+(result.truncated?' سقف پیشنهادها تکمیل شده؛ موارد دیگر را دستی تعریف کنید.':'');
+    return result.added+' پیشنهاد جدید | '+(result.updated||0)+' پیشنهاد بررسی‌نشده به‌روزرسانی شد | '+(result.preserved||0)+' تعریف دستی یا تصمیم قبلی محفوظ ماند | کل: '+result.total+'؛ هیچ پیشنهاد خودکار تأیید نشده است.'+(result.truncated?' سقف پیشنهادها تکمیل شده؛ موارد دیگر را دستی تعریف کنید.':'');
 },el('semantic-generation-status')));
 el('semantic-cancel').addEventListener('click',()=>{if(!busy){semanticTarget=null;el('semantic-form').hidden=true}});
 el('semantic-form').addEventListener('submit',e=>{e.preventDefault();return run(async()=>{

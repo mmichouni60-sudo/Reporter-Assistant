@@ -9,7 +9,7 @@ class Element {
     async fire(name){return this.listeners[name]?.({preventDefault(){}})}
 }
 test('administrator opens catalog, scans, searches and sees columns',async()=>{
-    const ids=['name','server','port','database','username','schemas','password','enabled','trust','source-form','form-title','save','cancel','current-source','source-key','tls-option','source-list','source-status','refresh','account-label','account-logout','catalog-section','catalog-source-name','catalog-content','catalog-detail','catalog-scan','catalog-scan-hint','catalog-status','catalog-version','catalog-summary','catalog-warning','catalog-schema','catalog-kind','catalog-query','catalog-filter','catalog-filter-submit','catalog-pagination','catalog-prev','catalog-next','catalog-objects','catalog-object-name','catalog-columns','catalog-keys','catalog-fks','relation-section','relation-title','relation-open','relation-generate','relation-status','relation-summary','relation-warning','relation-manual-form','relation-manual-from','relation-manual-source-cols','relation-manual-to','relation-manual-target-cols','relation-manual-submit','relation-filter','relation-origin','relation-decision','relation-query','relation-filter-submit','relation-pagination','relation-prev','relation-next','relation-rows','semantic-section','semantic-title','semantic-status','semantic-summary','semantic-warning','semantic-form','semantic-edit-title','semantic-label','semantic-role','semantic-aliases','semantic-unit-label','semantic-unit','semantic-grain-label','semantic-grain','semantic-description','semantic-save','semantic-cancel','semantic-rows','semantic-generate','semantic-generation-status'];
+    const ids=['name','server','port','database','username','schemas','password','enabled','trust','source-form','form-title','save','cancel','current-source','source-key','tls-option','source-list','source-status','refresh','account-label','account-logout','catalog-section','catalog-source-name','catalog-content','catalog-detail','catalog-scan','catalog-scan-hint','catalog-status','catalog-version','catalog-summary','catalog-warning','catalog-schema','catalog-kind','catalog-query','catalog-filter','catalog-filter-submit','catalog-pagination','catalog-prev','catalog-next','catalog-objects','catalog-object-name','catalog-columns','catalog-keys','catalog-fks','relation-section','relation-title','relation-open','relation-generate','relation-status','relation-summary','relation-warning','relation-manual-form','relation-manual-from','relation-manual-source-cols','relation-manual-to','relation-manual-target-cols','relation-manual-submit','relation-filter','relation-origin','relation-decision','relation-query','relation-filter-submit','relation-pagination','relation-prev','relation-next','relation-rows','semantic-section','semantic-title','semantic-status','semantic-summary','semantic-warning','semantic-form','semantic-edit-title','semantic-label','semantic-role','semantic-role-help','semantic-aliases','semantic-unit-label','semantic-unit','semantic-grain-label','semantic-grain','semantic-description','semantic-save','semantic-cancel','semantic-rows','semantic-generate','semantic-generation-status'];
     const elements=Object.fromEntries(ids.map(id=>[id,new Element()]));
     globalThis.document={body:{dataset:{authMode:'users',role:'admin',displayName:'Admin'}},getElementById:id=>elements[id],createElement:()=>new Element()};
     globalThis.window={addEventListener(){},location:{replace(){},reload(){}}};
@@ -32,7 +32,7 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
         else if(url.endsWith('/r1/decision')){const b=JSON.parse(options.body);assert.equal(b.expected_revision,2);decision=b.decision;data={decision,revision:3}}
         else if(url.includes('/relationships?'))data={current:true,generation:generated?{truncated:false}:null,counts:generated?{suggested:1}:{},
             decisions:generated?{[decision]:1}:{},total:generated?1:0,relationships:generated?[{...relation,decision,revision:validated?2:1,validation:validated?evidence:null,validated_at:1760000000}]:[]};
-        else if(url.endsWith('/semantics/generate')){hasSemantics=true;semantic={...hint};data={added:1,total:1,truncated:false}}
+        else if(url.endsWith('/semantics/generate')){hasSemantics=true;semantic={...hint};data={added:1,updated:2,preserved:3,total:1,truncated:false}}
         else if(url.endsWith('/objects/1/semantics/1/decision')){const b=JSON.parse(options.body);assert.equal(b.expected_revision,2);semantic={...semantic,decision:b.decision,revision:3};data=semantic}
         else if(url.endsWith('/objects/1/semantics/1')){const b=JSON.parse(options.body);assert.equal(b.expected_revision,1);semantic={...semantic,...b,origin:'manual',decision:'pending',revision:2};data=semantic}
         else if(url.endsWith('/objects/1/semantics'))data={snapshot,current:true,name:'sale.Invoice',kind:'table',counts:semantic?{[semantic.decision]:1}:{},table:null,columns:[{ordinal:1,name:'Amount',type:'sys.decimal',semantic}]};
@@ -71,13 +71,20 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
     assert.match(elements['relation-summary'].textContent,/تأیید مدیر: 1/);
     await elements['semantic-generate'].fire('click');
     assert.equal(hasSemantics,true);
+    assert.match(elements['semantic-generation-status'].textContent,/2 پیشنهاد بررسی‌نشده/);
     const open=elements['catalog-objects'].children[0].children.at(-1).children[1];
     await open.fire('click');
     assert.equal(elements['semantic-section'].hidden,false);
     assert.equal(elements['relation-section'].hidden,true);
-    let semActions=elements['semantic-rows'].children[1].children.at(-1);
+    const semanticRow=elements['semantic-rows'].children[1];
+    assert.equal(semanticRow.children[0].children[0].textContent,'Amount');
+    assert.equal(semanticRow.children[1].children[0].textContent,'مبلغ');
+    assert.equal(semanticRow.children[2].children[0].textContent,'مبلغ پولی');
+    assert.match(semanticRow.children[2].children[1].textContent,/فرمول تجمیع/);
+    let semActions=semanticRow.children.at(-1);
     await semActions.children[0].fire('click');
     assert.equal(elements['semantic-form'].hidden,false);
+    assert.match(elements['semantic-role-help'].textContent,/فرمول تجمیع/);
     elements['semantic-label'].value='فروش خالص';
     elements['semantic-unit'].value='ریال';
     await elements['semantic-form'].fire('submit');

@@ -149,3 +149,72 @@ class SemanticTests(TestCase):
         result=self.get()["columns"][1]["semantic"]
         self.assertEqual(result["role"],"reference")
         self.assertEqual(result["decision"],"pending")
+
+    def test_persian_glossary_and_identifier_precedence(self):
+        cases=[
+            ("Addition_Amount","decimal","مبلغ اضافات","amount"),
+            ("Company_ID","int","شناسه شرکت","identifier"),
+            ("Corporation_ID","smallint","شناسه شرکت یا شخصیت حقوقی","identifier"),
+            ("Application_ID","smallint","شناسه برنامه یا سامانه","identifier"),
+            ("Currency_Exchange_Rate","int","نرخ تبدیل ارز","rate"),
+            ("Invoice_Discount_ID","decimal","شناسه تخفیف فاکتور","identifier"),
+            ("Payment_Agreement_ID_New","int","شناسه توافق پرداخت جدید","identifier"),
+            ("Cost_Of_Goods_Sold","decimal","بهای تمام‌شده کالای فروش‌رفته","amount"),
+            ("Gross_Profit","decimal","سود ناخالص","amount"),
+            ("Sales_Type_ID","int","شناسه نوع فروش","identifier"),
+            ("QTY_Store","decimal","مقدار انباری کالا","quantity"),
+            ("Invoice_Item_Refrence","decimal","شناسه ارجاع به ردیف فاکتور","identifier"),
+            ("BusinessPolicyConditionRowRef","bigint","شناسه ارجاع به ردیف شرط سیاست تجاری","identifier"),
+            ("UnitPrice","decimal","قیمت واحد","unit_price"),
+            ("PaymentAmount","money","مبلغ پرداخت","amount"),
+            ("Seller_ID","int","شناسه فروشنده","identifier"),
+            ("Analysis","decimal","تحلیل (معنای دقیق نامشخص)","other"),
+            ("RemAnalysis","decimal","تحلیل Rem (معنای دقیق نامشخص)","other"),
+        ]
+        for name,typ,label,role in cases:
+            with self.subTest(name=name):
+                c=col(name,typ)
+                hint=column_hint(obj("DifferentSchema", [c]),c)
+                self.assertEqual((hint["label"],hint["role"]),(label,role))
+                self.assertEqual(hint["unit"],"")
+        self.assertEqual(table_hint(data()["objects"][0])["label"],"رویدادهای فاکتور")
+        self.assertEqual(table_hint(data()["objects"][1])["label"],"اطلاعات تقویم")
+        self.assertIsNone(column_hint(obj("X",[col("Paid")]),col("Paid")))
+        self.assertIsNone(column_hint(obj("X",[col("Valid")]),col("Valid")))
+
+    def test_refresh_legacy_pending_preserves_manual_reviewed_and_cas(self):
+        import json
+        self.generate()
+        old=self.get()["columns"][1]["semantic"]
+        # Simulate the legacy (pre-update) saved suggestion shown in the UI.
+        legacy={k:old[k] for k in ("label","role","description","aliases","unit","grain","reason")}
+        legacy.update(label="Product_ID",role="amount")
+        with closing(self.store._connect()) as db,db:
+            db.execute("UPDATE source_semantics SET payload_json=? WHERE id=?",(json.dumps(legacy),old["id"]))
+        manual=self.store.edit(self.sid,self.snap,1,1,SemanticEdit(label="کلید ثبت",role="date_key",expected_revision=1))
+        approved=self.store.decide(self.sid,self.snap,1,3,Decision(decision="approved",expected_revision=1))
+        rejected=self.store.decide(self.sid,self.snap,1,4,Decision(decision="rejected",expected_revision=1))
+        with patch("app.source_semantics.MAX_PROPOSALS",1):
+            result=self.generate()
+        self.assertEqual(result["added"],0)
+        self.assertEqual(result["updated"],1)
+        self.assertEqual(result["preserved"],3)
+        rows=[c["semantic"] for c in self.get()["columns"]]
+        self.assertEqual(rows[0],manual)
+        self.assertEqual(rows[1]["label"],"شناسه کالا")
+        self.assertEqual(rows[1]["role"],"identifier")
+        self.assertEqual(rows[1]["revision"],old["revision"]+1)
+        self.assertEqual(rows[1]["decision"],"pending")
+        self.assertEqual(rows[2],approved)
+        self.assertEqual(rows[3],rejected)
+        with self.assertRaises(SourceConflict):
+            self.store.decide(self.sid,self.snap,1,2,Decision(decision="approved",expected_revision=old["revision"]))
+        self.assertEqual(self.generate()["updated"],0)
+
+    def test_rate_and_unit_price_require_numeric_physical_type(self):
+        self.generate()
+        for role in ("rate","unit_price"):
+            with self.assertRaises(SourceConflict):
+                self.store.edit(self.sid,self.snap,1,7,SemanticEdit(label="نرخ",role=role,expected_revision=0))
+        result=self.store.edit(self.sid,self.snap,1,3,SemanticEdit(label="قیمت واحد",role="unit_price",expected_revision=1))
+        self.assertEqual(result["role"],"unit_price")

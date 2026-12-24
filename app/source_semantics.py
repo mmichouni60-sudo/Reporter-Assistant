@@ -12,13 +12,15 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints,
 from app.data_sources import SourceConflict, SourceNotFound
 from app.source_catalog import CatalogStore, _json
 from app.source_relationships import Decision
+from app.semantic_terms import (words, table_label, column_label, identifier_like, TABLE_PREFIXES,
+    TABLE_TERMS, EXACT_CATEGORY, EXACT_DESCRIPTIVE)
 
 TABLE_ROLES = ("fact", "dimension", "lookup", "bridge", "other")
 COLUMN_ROLES = ("identifier", "reference", "date", "date_key", "amount", "quantity",
-                "unit", "status", "flag", "category", "description", "percentage", "other")
+                "unit", "status", "flag", "category", "description", "percentage", "rate", "unit_price", "other")
 Role = Literal["fact", "dimension", "lookup", "bridge", "identifier", "reference",
                "date", "date_key", "amount", "quantity", "unit", "status", "flag",
-               "category", "description", "percentage", "other"]
+               "category", "description", "percentage", "rate", "unit_price", "other"]
 NUMERIC = {"tinyint","smallint","int","bigint","decimal","numeric","money","smallmoney","float","real"}
 DATES = {"date","datetime","datetime2","smalldatetime","datetimeoffset"}
 MAX_PROPOSALS = 10000
@@ -46,70 +48,73 @@ class SemanticEdit(BaseModel):
         return value
 
 
-def _words(name):
-    name = re.sub(r"([a-z0-9])([A-Z])",r"\1 \2",name)
-    return re.findall(r"[^\W_]+",name.casefold())
-
-
 def _hint(label,role,reason):
     return {"label":label[:150],"role":role,"description":"","aliases":[],"unit":"","grain":"",
             "reason":reason}
 
 
 def table_hint(obj):
-    words = _words(obj["name"])
-    first = words[0] if words else ""
-    role = {"fact":"fact","dim":"dimension","dimension":"dimension","lookup":"lookup",
-            "lkp":"lookup","bridge":"bridge"}.get(first)
+    tokens=words(obj["name"])
+    first=tokens[0] if tokens else ""
+    role=TABLE_PREFIXES.get(first)
     if not role:
-        return None
-    return _hint(obj["name"],role,"الگوی نام شیء؛ نقش و دانه‌بندی باید بررسی شود.")
+        if "".join(tokens) not in TABLE_TERMS:
+            return None
+        role="other"
+    return _hint(table_label(obj["name"],tokens,role),role,
+                 "الگوی نام شیء؛ نقش و دانه‌بندی باید بررسی شود.")
 
 
 def column_hint(obj,c,approved_references=()):
-    words = _words(c["name"])
-    joined = "".join(words)
-    typ = c["type"].lower() if c.get("type_schema")=="sys" else ""
-    keys = [k for k in obj["keys"] if len(k["columns"])==1 and k["columns"][0]["name"]==c["name"]]
-    foreign = any(p["source"]==c["name"] for fk in obj["foreign_keys"] for p in fk["columns"])
-    labels = {
-        "amount":"مبلغ", "netprice":"قیمت یا مبلغ خالص", "effectivenetprice":"مبلغ یا قیمت خالص مؤثر",
-        "invoiceqty":"تعداد فاکتور", "productid":"شناسه کالا","productcode":"کد کالا",
-        "creationdateid":"کلید تاریخ ایجاد","miladidatekey":"کلید تاریخ میلادی",
-        "invoicestatus":"وضعیت فاکتور","isreturn":"نشانگر برگشت","jalali1":"تاریخ شمسی (نمایش)",
-        "hierarch1":"سطح اول سلسله‌مراتب",
-    }
-    label = labels.get(joined,c["name"])
-    reason = "الگوی نام ستون و نوع داده؛ معنی، واحد و قواعد محاسبه قطعی نیست."
-    role = None
-    if "date" in joined and any(joined.endswith(v) for v in ("id","key")):
-        role = "date_key"
-    elif typ in DATES:
-        role = "date";reason = "نوع تاریخ در فراداده؛ تقویم و نقش تجاری نیازمند بررسی است."
+    tokens=words(c["name"])
+    joined="".join(tokens)
+    typ=c["type"].lower() if c.get("type_schema")=="sys" else ""
+    keys=[k for k in obj["keys"] if len(k["columns"])==1 and k["columns"][0]["name"]==c["name"]]
+    foreign=any(p["source"]==c["name"] for fk in obj["foreign_keys"] for p in fk["columns"])
+    label,known=column_label(c["name"],tokens)
+    if joined=="hierarch1" and any(w in words(obj["name"]) for w in {"product","products","part"}):
+        label="سطح اول گروه‌بندی کالا (نیازمند بررسی)"
+    reason="الگوی نام و نوع داده؛ معنی دقیق، واحد و قواعد محاسبه نیازمند بررسی است."
+    role=None
+    # ID/key/reference evidence always wins over monetary/quantity keywords.
+    # An ID stored in decimal still identifies a record, not a measure.
+    if re.search(r"(?:date|calendar)(?:id|key)(?:bk|sk|new|old)?$",joined):
+        role="date_key"
     elif c["name"] in approved_references:
-        role = "reference";reason = "مبدأ رابطه تأییدشده مدیر پس از آزمون نمونه؛ معنی تجاری باید بررسی شود."
+        role="reference";reason="مبدأ رابطه تأییدشده مدیر پس از آزمون نمونه؛ معنی تجاری باید بررسی شود."
     elif foreign:
-        role = "reference";reason = "ستون مبدأ کلید خارجی رسمی؛ معنای تجاری نیازمند بررسی است."
+        role="reference";reason="ستون مبدأ کلید خارجی رسمی؛ معنی تجاری باید بررسی شود."
     elif keys or c.get("identity"):
-        role = "identifier";reason = "شواهد کلید تک‌ستونی یا Identity؛ معنای تجاری نیازمند بررسی است."
-    elif typ=="bit" or (joined.startswith(("is","has")) and words and words[0] in {"is","has"}):
-        role = "flag"
-    elif any(w in words for w in ("status","state")):
-        role = "status"
-    elif any(w in words for w in ("unit","uom")) and not any(w in words for w in ("price","cost","fee")):
-        role = "unit"
-    elif typ in NUMERIC and any(w in words for w in ("percent","percentage","pct","rate")):
-        role = "percentage" if any(w in words for w in ("percent","percentage","pct")) else None
-    elif typ in NUMERIC and any(w in words for w in ("amount","price","cost","fee","revenue","profit","discount","tax")):
-        role = "amount"
-    elif typ in NUMERIC and any(w in words for w in ("qty","quantity","count","weight","volume")):
-        role = "quantity"
-    elif (any(joined.endswith(v) for v in ("id","idbk","idsk","key","code","ref"))):
-        role = "identifier"
-    elif any(w in words for w in ("category","group","hierarchy","hierarch")) or joined=="hierarch1":
-        role = "category"
-    elif any(w in words for w in ("name","title","description","label")) or joined=="jalali1":
-        role = "description"
+        role="identifier";reason="کلید تک‌ستونی یا Identity؛ معنی تجاری باید بررسی شود."
+    elif identifier_like(tokens):
+        role="identifier";reason="الگوی نام شناسه/کد؛ رابطه خارجی از نام قابل اثبات نیست و نباید جمع شود."
+    elif typ in DATES:
+        role="date";reason="نوع تاریخ در فراداده؛ تقویم و نقش تجاری نیازمند بررسی است."
+    elif typ=="bit" or (tokens and tokens[0] in {"is","has"}) or joined in {"isreturn","isfreeproduct"}:
+        role="flag"
+    elif any(w in tokens for w in ("status","state")) or joined=="invoicestatus":
+        role="status"
+    elif joined in EXACT_CATEGORY or any(w in tokens for w in ("category","group","hierarchy","hierarch")):
+        role="category"
+    elif typ in NUMERIC and ("unit" in tokens and any(w in tokens for w in ("price","cost","fee")) or joined in {"unitprice","unitcost","unitfee"}):
+        role="unit_price";reason="الگوی قیمت یا بهای واحد؛ واحد و روش تجمیع نیازمند تعریف است."
+    elif typ in NUMERIC and (any(w in tokens for w in ("percent","percentage","pct"))):
+        role="percentage"
+    elif typ in NUMERIC and ("rate" in tokens or joined in {"exchangerate","currencyexchangerate"}):
+        role="rate";reason="الگوی نرخ یا ضریب؛ مقیاس، جهت تبدیل و نحوه تجمیع نیازمند تعریف است."
+    elif joined=="productunit" or (any(w in tokens for w in ("unit","uom")) and not any(w in tokens for w in ("price","cost","fee"))):
+        role="unit"
+    elif joined=="volumediscountfreeproduct":
+        role="other";reason="ممکن است مقدار، مبلغ یا کد سیاست کالای رایگان باشد؛ مدیر باید تعیین کند."
+    elif typ in NUMERIC and (any(w in tokens for w in ("amount","price","cost","fee","revenue","profit","discount","tax")) or
+                             joined in {"netprice","grossprice","effectivenetprice","costofgoodssold","grossprofit","netprofit"}):
+        role="amount"
+    elif typ in NUMERIC and (any(w in tokens for w in ("qty","quantity","count","weight","volume")) or joined in {"invoiceqty","totalqty","qtystore","totalweight"}):
+        role="quantity"
+    elif any(w in tokens for w in ("name","title","description","label")) or joined in {"jalali1","jalali2"}:
+        role="description"
+    elif known or joined in EXACT_DESCRIPTIVE:
+        role="other";reason="عنوان از واژه‌نامه استخراج شد؛ کاربرد و نوع تجاری نیازمند تعریف مدیر است."
     return _hint(label,role,reason) if role else None
 
 
@@ -173,12 +178,12 @@ class SemanticStore:
 
     def generate(self,sid,snapshot_id):
         # A single local SQLite transaction; no SQL Server connection or AI request.
-        # Existing manual entries and all review decisions are never overwritten.
+        # Existing manual entries and approved/rejected decisions are never overwritten.
         with closing(self._connect()) as db,db:
             db.execute("BEGIN IMMEDIATE");self._context(db,sid,snapshot_id,write=True)
-            existing={r[0] for r in db.execute("SELECT id FROM source_semantics WHERE snapshot_id=?",(snapshot_id,))}
+            existing={r["id"]:r for r in db.execute("SELECT * FROM source_semantics WHERE snapshot_id=?",(snapshot_id,))}
             remaining=max(0,MAX_PROPOSALS-len(existing))
-            added=0;truncated=False;now=int(time.time())
+            added=0;updated=0;preserved=0;truncated=False;now=int(time.time())
             # Use approved sample-checked relationships only as extra role hints.
             # Approval of a relationship is not approval of any semantic entry.
             references={}
@@ -193,16 +198,29 @@ class SemanticStore:
                 hints=[(0,table_hint(obj))]+[(c["ordinal"],column_hint(obj,c,references.get(no,()))) for c in obj["columns"]]
                 for ordinal,hint in hints:
                     rid=_id(snapshot_id,no,ordinal)
-                    if hint is None or rid in existing:
+                    old=existing.get(rid)
+                    if old:
+                        if old["origin"]!="suggested" or old["decision"]!="pending":
+                            preserved+=1
+                            continue
+                        # Only unreviewed machine suggestions are refreshed. If the
+                        # revised rules cannot identify an old suggestion, demote it.
+                        if hint is None:
+                            name=obj["name"] if ordinal==0 else self._column(obj,ordinal)["name"]
+                            hint=_hint(name,"other","مفهوم یا نقش با قواعد فعلی قابل تشخیص نیست؛ تعریف مدیر لازم است.")
+                        if json.loads(old["payload_json"])!=hint:
+                            db.execute("""UPDATE source_semantics SET payload_json=?,revision=revision+1,updated_at=?
+                                WHERE id=?""",(_json(hint),now,rid))
+                            updated+=1
+                        continue
+                    if hint is None:
                         continue
                     if added>=remaining:
-                        truncated=True;break
+                        truncated=True;continue
                     db.execute("""INSERT INTO source_semantics(id,snapshot_id,object_no,column_ordinal,payload_json,origin,updated_at)
                         VALUES(?,?,?,?,?,'suggested',?)""",(rid,snapshot_id,no,ordinal,_json(hint),now))
                     added+=1
-                if truncated:
-                    break
-            return {"added":added,"total":len(existing)+added,"truncated":truncated}
+            return {"added":added,"updated":updated,"preserved":preserved,"total":len(existing)+added,"truncated":truncated}
 
     def object(self,sid,snapshot_id,object_no):
         with closing(self._connect()) as db,db:
@@ -228,7 +246,7 @@ class SemanticStore:
                 raise SourceConflict("نقش ستون یا دانه‌بندی نامعتبر است؛ دانه‌بندی فقط برای جدول است.")
             # Descriptive knowledge can document unusual storage, but numeric/date roles
             # must not silently classify text or user-defined types as measures/dates.
-            if c is not None and (spec.role in {"amount","quantity","percentage","date"}):
+            if c is not None and (spec.role in {"amount","quantity","percentage","rate","unit_price","date"}):
                 allowed=DATES if spec.role=="date" else NUMERIC
                 if c.get("type_schema")!="sys" or c["type"].lower() not in allowed:
                     raise SourceConflict("نوع فیزیکی ستون با نقش عددی یا تاریخ سازگار نیست.")
