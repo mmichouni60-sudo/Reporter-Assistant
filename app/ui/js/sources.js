@@ -8,6 +8,7 @@ let selected=null,busy=false,keyReady=false,allowTls=false;
 let catalogSource=null,catalogSnapshots=[],catalogOffset=0,catalogFilters={};
 let relationOffset=0,relationFilters={};
 let semanticObjectNo=null,semanticTarget=null;
+let metricObjectNo=null,metricData=null,metricTarget=null;
 const pageSize=50;
 function reset(){
     selected=null;el('source-form').reset();el('password').required=true;el('password').placeholder='';
@@ -28,7 +29,7 @@ async function refresh(){
     el('current-source').textContent=result.current.configured?result.current.server+' | '+result.current.database:'تنظیمات اتصال فعلی کامل نیست.';
     el('source-key').textContent=keyReady?'کلید رمزگذاری منابع موجود است.':'کلید رمزگذاری آماده نیست؛ مدیر نصب باید دستور init-key را روی سرور اجرا کند.';
     el('tls-option').hidden=!allowTls;
-    catalogSource=null;el('catalog-section').hidden=true;el('relation-section').hidden=true;hideSemantics();
+    catalogSource=null;el('catalog-section').hidden=true;el('relation-section').hidden=true;hideSemantics();hideMetrics();
     const list=el('source-list');list.replaceChildren();
     for(const source of result.sources){
         const tr=node('tr'),actions=node('td'),editButton=node('button','ویرایش'),test=node('button','آزمون اتصال'),catalog=node('button','کاتالوگ');
@@ -74,7 +75,7 @@ function option(value,label){const item=node('option',label);item.value=value;re
 function textRow(parent,text){parent.append(node('p',text))}
 async function openCatalog(source){
     catalogSource=source;el('catalog-source-name').textContent=source.name;
-    el('catalog-section').hidden=false;el('catalog-content').hidden=true;el('catalog-detail').hidden=true;el('relation-section').hidden=true;hideSemantics();
+    el('catalog-section').hidden=false;el('catalog-content').hidden=true;el('catalog-detail').hidden=true;el('relation-section').hidden=true;hideSemantics();hideMetrics();
     const canScan=source.enabled&&keyReady&&source.last_test_status==='connected'&&(!source.trust_server_certificate||allowTls);
     el('catalog-scan').disabled=!canScan;
     el('catalog-scan-hint').textContent=canScan?'برای ایجاد یا به‌روزرسانی کاتالوگ اسکن را اجرا کنید.':'برای اسکن، منبع فعال، کلید موجود، آزمون اتصال موفق و سیاست TLS معتبر لازم است.';
@@ -101,7 +102,7 @@ function showSummary(s){
     el('catalog-warning').textContent=warnings.join(' | ');
 }
 async function selectVersion(){
-    el('relation-section').hidden=true;hideSemantics();el('semantic-generation-status').textContent='';
+    el('relation-section').hidden=true;hideSemantics();hideMetrics();el('semantic-generation-status').textContent='';
     const s=catalogSnapshots.find(s=>s.id===el('catalog-version').value);
     if(!s)return;
     const schemas=el('catalog-schema');schemas.replaceChildren(option('','همه'));
@@ -111,7 +112,7 @@ async function selectVersion(){
     showSummary(s);el('semantic-generate').disabled=s.stale||!catalogSource.enabled||s.id!==catalogSnapshots[0]?.id;await loadObjects();
 }
 async function loadObjects(){
-    hideSemantics();el('catalog-detail').hidden=true;el('catalog-objects').replaceChildren();
+    hideSemantics();hideMetrics();el('catalog-detail').hidden=true;el('catalog-objects').replaceChildren();
     el('catalog-prev').disabled=el('catalog-next').disabled=true;el('catalog-pagination').textContent='';
     const params=new URLSearchParams({...catalogFilters,offset:String(catalogOffset),limit:String(pageSize)});
     const data=await accountRequest(versionPath()+'/objects?'+params);
@@ -123,6 +124,11 @@ async function loadObjects(){
         const semantic=node('button','دانش معنایی');semantic.type='button';
         semantic.addEventListener('click',()=>run(()=>openSemantic(o.object_no),el('semantic-status')));
         actions.append(detail,semantic);
+        if(o.kind==='table'){
+            const metrics=node('button','شاخص‌ها و قواعد');metrics.type='button';
+            metrics.addEventListener('click',()=>run(()=>openMetrics(o.object_no),el('metric-status')));
+            actions.append(metrics);
+        }
         for(const v of [o.schema_name,o.object_name,o.kind==='table'?'جدول':'View',o.column_count,o.key_count,o.fk_count])tr.append(node('td',v));
         tr.append(actions);list.append(tr);
     }
@@ -167,7 +173,7 @@ const relationBase=()=>versionPath()+'/relationships';
 const relationOrigins={declared:'رسمی',suggested:'پیشنهادی',manual:'دستی'};
 const relationDecisions={pending:'در انتظار بررسی',approved:'تأیید مدیر',rejected:'ردشده'};
 async function openRelations(){
-    hideSemantics();el('relation-section').hidden=false;el('relation-title').textContent=catalogSource.name+'، نسخه '+catalogSnapshots.find(s=>s.id===el('catalog-version').value)?.version;
+    hideSemantics();hideMetrics();el('relation-section').hidden=false;el('relation-title').textContent=catalogSource.name+'، نسخه '+catalogSnapshots.find(s=>s.id===el('catalog-version').value)?.version;
     el('relation-origin').value='';el('relation-decision').value='';el('relation-query').value='';
     relationOffset=0;relationFilters={};
     for(const id of ['from','to','source-cols','target-cols'])el('relation-manual-'+id).value='';
@@ -272,13 +278,14 @@ function editSemantic(target){
     el('semantic-form').hidden=false;el('semantic-form').scrollIntoView({block:'start'});
 }
 async function openSemantic(no){
-    el('relation-section').hidden=true;semanticObjectNo=no;el('semantic-section').hidden=false;
+    hideMetrics();el('relation-section').hidden=true;semanticObjectNo=no;el('semantic-section').hidden=false;
     await loadSemantic();el('semantic-section').scrollIntoView({block:'start'});
 }
 async function loadSemantic(){
     semanticTarget=null;el('semantic-form').hidden=true;el('semantic-rows').replaceChildren();
     const data=await accountRequest(semanticBase());
     el('semantic-title').textContent=data.name+' | نسخه '+data.snapshot.version;
+    el('semantic-metrics').hidden=data.kind!=='table';
     el('semantic-summary').textContent='کل نسخه — در انتظار بررسی: '+(data.counts.pending||0)+' | تأیید: '+(data.counts.approved||0)+' | رد: '+(data.counts.rejected||0);
     el('semantic-warning').textContent=data.current?'':'نسخه قدیمی یا منبع غیرفعال؛ فقط قابل مشاهده است.';
     const targets=[{ordinal:0,name:data.name,type:data.kind==='table'?'جدول':'نما',semantic:data.table},...data.columns];
@@ -315,6 +322,7 @@ async function loadSemantic(){
         tr.append(actions);el('semantic-rows').append(tr);
     }
 }
+el('semantic-metrics').addEventListener('click',()=>run(()=>openMetrics(semanticObjectNo),el('metric-status')));
 el('semantic-generate').addEventListener('click',()=>run(async()=>{
     const result=await accountRequest(versionPath()+'/semantics/generate',{method:'POST'});
     if(semanticObjectNo!==null)await loadSemantic();
@@ -330,4 +338,124 @@ el('semantic-form').addEventListener('submit',e=>{e.preventDefault();return run(
     await accountRequest(semanticBase()+'/'+target.ordinal,{method:'PUT',body});
     await loadSemantic();return 'تعریف ذخیره شد؛ برای استفاده آینده تأیید مدیر لازم است.';
 },el('semantic-status'))});
+const metricCalcs={sum:'جمع',signed_sum:'جمع مثبت منهای گروه منفی',count_rows:'شمارش ردیف',count_distinct:'شمارش شناسه‌های متمایز'};
+function hideMetrics(){
+    metricObjectNo=null;metricData=null;metricTarget=null;el('metric-section').hidden=true;el('metric-form').hidden=true;
+}
+const metricsBase=()=>versionPath()+'/objects/'+metricObjectNo+'/metrics';
+function columnOption(c){
+    const s=c.semantic;
+    return (s?.label||c.name)+' ('+c.name+') — '+(s?.decision==='approved'?'تأییدشده':s?'در انتظار تأیید':'تعریف نشده');
+}
+function metricOptions(id,columns,selected=''){
+    const select=el(id);select.replaceChildren(option('','انتخاب ستون'),...columns.map(c=>option(String(c.ordinal),columnOption(c))));
+    select.value=columns.some(c=>String(c.ordinal)===String(selected))?String(selected):'';
+}
+function metricCalculation(){
+    const calculation=el('metric-calculation').value,isSum=['sum','signed_sum'].includes(calculation),signed=calculation==='signed_sum',value=calculation!=='count_rows';
+    el('metric-value-label').hidden=!value;el('metric-value').required=value;
+    metricOptions('metric-value',metricData.columns.filter(c=>calculation==='count_distinct'?c.can_distinct:c.can_sum),el('metric-value').value);
+    el('metric-sign-fields').hidden=!signed;
+    for(const id of ['metric-sign-column','metric-positive','metric-negative'])el(id).required=signed;
+    el('metric-confirm-label').hidden=!isSum;
+    el('metric-confirm-text').textContent=signed?'تأیید می‌کنم مقادیر هر دو گروه با واحد یکسان و قابل جمع‌اند و مقادیر گروه منفی باید از گروه مثبت کسر شوند (مثلاً مبلغ برگشت با علامت مثبت ثبت شده است).':'تأیید می‌کنم مقادیر مشمول این شاخص جمع‌پذیر و با واحد یکسان‌اند.';
+    if(!isSum)el('metric-confirm').checked=false;
+}
+function metricForm(target=null){
+    if(!metricData?.current)return;
+    metricTarget=target;
+    el('metric-form-title').textContent=target?'ویرایش شاخص: '+target.label:'تعریف شاخص جدید';
+    el('metric-label').value=target?.label||'';el('metric-aliases').value=target?.aliases.join(', ')||'';
+    el('metric-description').value=target?.description||'';
+    el('metric-calculation').value=target?.calculation||'sum';el('metric-confirm').checked=target?.aggregation_confirmed||false;
+    metricOptions('metric-value',metricData.columns,target?.value_column);
+    metricOptions('metric-sign-column',metricData.columns.filter(c=>c.can_sign),target?.sign?.column);
+    el('metric-positive').value=target?.sign?.positive.join(', ')||'';el('metric-negative').value=target?.sign?.negative.join(', ')||'';
+    for(let i=1;i<=4;i++){
+        const condition=target?.conditions[i-1];
+        metricOptions('metric-condition-'+i,metricData.columns.filter(c=>c.can_filter),condition?.column);
+        el('metric-values-'+i).value=condition?.values.join(', ')||'';
+    }
+    metricCalculation();
+    el('metric-form').hidden=false;el('metric-form').scrollIntoView({block:'start'});
+}
+async function openMetrics(no){
+    hideSemantics();el('relation-section').hidden=true;metricObjectNo=no;
+    el('metric-section').hidden=false;await loadMetrics();el('metric-section').scrollIntoView({block:'start'});
+}
+async function loadMetrics(){
+    metricTarget=null;el('metric-form').hidden=true;el('metric-rows').replaceChildren();
+    metricData=null;
+    const data=await accountRequest(metricsBase());metricData=data;
+    el('metric-title').textContent=data.name+' | نسخه '+data.snapshot.version;
+    el('metric-new').hidden=!data.current||data.kind!=='table';
+    el('metric-table-status').textContent=!data.current?'نسخه تاریخی یا منبع غیرفعال؛ فقط قابل مشاهده است.':
+        data.table?.decision==='approved'&&data.table.role==='fact'&&data.table.grain?'مفهوم هر ردیف: '+data.table.grain:'برای تأیید شاخص، نقش جدول رویداد و مفهوم هر ردیف را در دانش معنایی تأیید کنید. ذخیره پیش‌نویس ممکن است.';
+    const list=el('metric-rows');
+    if(!data.metrics.length)list.append(node('p','هنوز شاخصی برای این جدول تعریف نشده است.'));
+    for(const m of data.metrics){
+        const item=node('article');item.className='metric-item';
+        item.append(node('h3',m.label));
+        const status=m.usable?'تأیید مدیر؛ آماده استفاده در مرحله بعد':m.decision==='approved'?'تأیید قبلی معتبر نیست؛ بازبینی لازم است':relationDecisions[m.decision];
+        item.append(node('p',status+' | '+metricCalcs[m.calculation]+(m.unit?' | واحد: '+m.unit:'')));
+        item.append(node('strong',m.preview.formula));
+        if(m.preview.filters.length)item.append(node('p','شروط: '+m.preview.filters.join(' و ')));
+        else item.append(node('p','شروط اضافی: ندارد'));
+        const nullInfo=node('p',m.preview.null_policy);nullInfo.className='hint';item.append(nullInfo);
+        if(m.description)item.append(node('p',m.description));
+        if(m.aliases.length)item.append(node('p','مترادف: '+m.aliases.join('، ')));
+        if(m.issues.length){
+            const issues=node('ul');for(const issue of m.issues)issues.append(node('li',issue));issues.className='warning';item.append(issues);
+        }
+        if(data.current){
+            const actions=node('div');
+            function add(label,fn,disabled=false){const b=node('button',label);b.type='button';b.disabled=disabled;b.addEventListener('click',fn);actions.append(b)}
+            const decide=decision=>run(async()=>{
+                await accountRequest(metricsBase()+'/'+encodeURIComponent(m.id)+'/decision',{method:'PUT',body:{decision,expected_revision:m.revision,expected_context:decision==='approved'?m.review_context:null}});
+                await loadMetrics();return 'تصمیم ذخیره شد.';
+            },el('metric-status'));
+            add('ویرایش',()=>{if(!busy)metricForm(m)});
+            if(!m.usable)add('تأیید / تأیید مجدد',()=>decide('approved'),!m.ready);
+            if(m.decision!=='rejected')add('رد',()=>decide('rejected'));
+            if(m.decision!=='pending')add('بازگشت به بررسی',()=>decide('pending'));
+            item.append(actions);
+        }
+        list.append(item);
+    }
+}
+function metricValues(id,ordinal){
+    const c=metricData.columns.find(c=>c.ordinal===ordinal);
+    const values=el(id).value.split(/[,،]/).map(s=>s.trim());
+    if(values.some(s=>!s))throw Error('مقادیر شرط یا جهت را کامل و با ویرگول جدا کنید.');
+    if(c?.can_sign)return values.map(v=>v.replace(/[۰-۹٠-٩]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.includes(d)?'۰۱۲۳۴۵۶۷۸۹'.indexOf(d):'٠١٢٣٤٥٦٧٨٩'.indexOf(d))));
+    return values;
+}
+el('metric-new').addEventListener('click',()=>{if(!busy)metricForm()});
+el('metric-semantic').addEventListener('click',()=>run(()=>openSemantic(metricObjectNo),el('semantic-status')));
+el('metric-calculation').addEventListener('change',()=>{if(metricData)metricCalculation()});
+el('metric-cancel').addEventListener('click',()=>{if(!busy){metricTarget=null;el('metric-form').hidden=true}});
+el('metric-form').addEventListener('submit',e=>{e.preventDefault();return run(async()=>{
+    if(!metricData?.current)return;
+    const calculation=el('metric-calculation').value,conditions=[];
+    for(let i=1;i<=4;i++){
+        const column=Number(el('metric-condition-'+i).value),raw=el('metric-values-'+i).value.trim();
+        if(!column&&!raw)continue;
+        if(!column||!raw)throw Error('ستون و مقادیر هر شرط را با هم تعیین کنید.');
+        conditions.push({column,values:metricValues('metric-values-'+i,column)});
+    }
+    let sign=null;
+    if(calculation==='signed_sum'){
+        const column=Number(el('metric-sign-column').value);
+        if(!column)throw Error('ستون جهت افزایش و کاهش را انتخاب کنید.');
+        sign={column,positive:metricValues('metric-positive',column),negative:metricValues('metric-negative',column)};
+    }
+    const body={label:el('metric-label').value.trim(),description:el('metric-description').value.trim(),
+        aliases:el('metric-aliases').value.split(/[,،]/).map(s=>s.trim()).filter(Boolean),calculation,
+        value_column:calculation==='count_rows'?null:Number(el('metric-value').value),conditions,sign,
+        aggregation_confirmed:['sum','signed_sum'].includes(calculation)&&el('metric-confirm').checked,
+        expected_revision:metricTarget?.revision||0};
+    const endpoint=metricsBase()+(metricTarget?'/'+encodeURIComponent(metricTarget.id):'');
+    await accountRequest(endpoint,{method:metricTarget?'PUT':'POST',body});
+    await loadMetrics();return 'شاخص ذخیره شد؛ برای استفاده آینده تأیید مدیر لازم است.';
+},el('metric-status'))});
 void run(refresh);

@@ -39,3 +39,10 @@ body[data-role=viewer] [data-analyst-only]{display:none!important}
 #semantic-section details summary{color:#334155;cursor:pointer;font-size:12px}
 #semantic-section td p{margin:2px 0;font-size:12px}
 #semantic-role-help{display:block;margin-top:5px}
+
+#metric-section .metric-item{padding:14px;border:1px solid #dce3ed;border-radius:10px;margin:12px 0;overflow-wrap:anywhere}
+#metric-section .metric-item h3{margin:0 0 6px}
+#metric-section .metric-item p{margin:6px 0}
+#metric-section .metric-item ul{padding-inline-start:20px}
+#metric-section h4{margin-bottom:4px}
+#metric-section .accounts-grid{gap:10px}

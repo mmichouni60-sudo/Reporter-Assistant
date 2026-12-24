@@ -50,6 +50,10 @@ ROUTES = (
     ("GET", r"/api/data-sources/([^/]+)/catalog/[^/]+/objects/[^/]+/semantics", "semantic_read"),
     ("PUT", r"/api/data-sources/([^/]+)/catalog/[^/]+/objects/[^/]+/semantics/[^/]+", "semantic_edit"),
     ("PUT", r"/api/data-sources/([^/]+)/catalog/[^/]+/objects/[^/]+/semantics/[^/]+/decision", "semantic_decide"),
+    ("GET", r"/api/data-sources/([^/]+)/catalog/[^/]+/objects/[^/]+/metrics", "metric_list"),
+    ("POST", r"/api/data-sources/([^/]+)/catalog/[^/]+/objects/[^/]+/metrics", "metric_create"),
+    ("PUT", r"/api/data-sources/([^/]+)/catalog/[^/]+/objects/[^/]+/metrics/[^/]+", "metric_edit"),
+    ("PUT", r"/api/data-sources/([^/]+)/catalog/[^/]+/objects/[^/]+/metrics/[^/]+/decision", "metric_decide"),
 )
 ROUTES = tuple((method, re.compile(pattern), action) for method, pattern, action in ROUTES)
 HEAVY = {"report_run": ("report", 12), "report_rerun": ("report", 12),
@@ -139,9 +143,11 @@ def host_allowed(host):
 
 
 def body_limit(action):
+    if action in ("metric_create", "metric_edit"):
+        return 64 * 1024
     if action == "export_xlsx":
         return 4 * 1024 * 1024
-    if action in ("login", "logout", "password_change", "user_create", "user_update", "user_reset", "source_create", "source_update", "source_test", "catalog_scan", "relationship_generate", "relationship_manual", "relationship_validate", "relationship_decide", "semantic_generate", "semantic_edit", "semantic_decide"):
+    if action in ("login", "logout", "password_change", "user_create", "user_update", "user_reset", "source_create", "source_update", "source_test", "catalog_scan", "relationship_generate", "relationship_manual", "relationship_validate", "relationship_decide", "semantic_generate", "semantic_edit", "semantic_decide", "metric_create", "metric_edit", "metric_decide"):
         return 16 * 1024
     return 256 * 1024
 

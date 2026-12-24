@@ -7,6 +7,7 @@ from typing import Literal
 from app.source_catalog import CatalogStore, CatalogReadError
 from app.source_relationships import RelationshipStore, ManualRelation, Decision
 from app.source_semantics import SemanticStore, SemanticEdit
+from app.source_metrics import MetricStore, MetricEdit, MetricDecision
 from app.access_control import require
 from app.data_sources import (SourceInput, SourceConflict, SourceNotFound, SourceUnavailable, source_store)
 
@@ -153,5 +154,34 @@ def edit_semantic(source_id: str,snapshot_id: str,spec: SemanticEdit,request: Re
 def decide_semantic(source_id: str,snapshot_id: str,spec: Decision,request: Request,
                     object_no: int = Path(...,ge=1,le=10000),ordinal: int = Path(...,ge=0,le=2147483647)):
     result=operation(lambda store: SemanticStore(store).decide(source_id,snapshot_id,object_no,ordinal,spec))
+    request.state.audit_target=result["id"]
+    return result
+
+
+@router.get("/{source_id}/catalog/{snapshot_id}/objects/{object_no}/metrics")
+def list_metrics(source_id: str,snapshot_id: str,object_no: int = Path(...,ge=1,le=10000)):
+    return operation(lambda store: MetricStore(store).list(source_id,snapshot_id,object_no))
+
+
+@router.post("/{source_id}/catalog/{snapshot_id}/objects/{object_no}/metrics",status_code=201)
+def create_metric(source_id: str,snapshot_id: str,spec: MetricEdit,request: Request,
+                  object_no: int = Path(...,ge=1,le=10000)):
+    result=operation(lambda store: MetricStore(store).save(source_id,snapshot_id,object_no,spec))
+    request.state.audit_target=result["id"]
+    return result
+
+
+@router.put("/{source_id}/catalog/{snapshot_id}/objects/{object_no}/metrics/{metric_id}")
+def edit_metric(source_id: str,snapshot_id: str,metric_id: str,spec: MetricEdit,request: Request,
+                object_no: int = Path(...,ge=1,le=10000)):
+    result=operation(lambda store: MetricStore(store).save(source_id,snapshot_id,object_no,spec,metric_id))
+    request.state.audit_target=result["id"]
+    return result
+
+
+@router.put("/{source_id}/catalog/{snapshot_id}/objects/{object_no}/metrics/{metric_id}/decision")
+def decide_metric(source_id: str,snapshot_id: str,metric_id: str,spec: MetricDecision,request: Request,
+                  object_no: int = Path(...,ge=1,le=10000)):
+    result=operation(lambda store: MetricStore(store).decide(source_id,snapshot_id,object_no,metric_id,spec))
     request.state.audit_target=result["id"]
     return result

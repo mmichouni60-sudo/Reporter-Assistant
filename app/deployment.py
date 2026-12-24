@@ -71,6 +71,9 @@ def _check_database(path, name, require_admin=False, no_sessions=False):
             if "source_semantics" in tables and (not catalog_tables.issubset(tables)
                     or conn.execute("PRAGMA foreign_key_check").fetchone()):
                 raise DeploymentError("Incomplete or inconsistent semantic catalog.")
+            if "source_metrics" in tables and (not (catalog_tables|{"source_semantics"}).issubset(tables)
+                    or conn.execute("PRAGMA foreign_key_check").fetchone()):
+                raise DeploymentError("Incomplete or inconsistent metric catalog.")
         if require_admin and not conn.execute("SELECT 1 FROM users WHERE role='admin' AND active=1 LIMIT 1").fetchone():
             raise DeploymentError("No active application administrator; bootstrap or recover an account first.")
         if no_sessions and conn.execute("SELECT 1 FROM sessions LIMIT 1").fetchone():

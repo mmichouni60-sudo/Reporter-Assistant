@@ -9,13 +9,13 @@ class Element {
     async fire(name){return this.listeners[name]?.({preventDefault(){}})}
 }
 test('administrator opens catalog, scans, searches and sees columns',async()=>{
-    const ids=['name','server','port','database','username','schemas','password','enabled','trust','source-form','form-title','save','cancel','current-source','source-key','tls-option','source-list','source-status','refresh','account-label','account-logout','catalog-section','catalog-source-name','catalog-content','catalog-detail','catalog-scan','catalog-scan-hint','catalog-status','catalog-version','catalog-summary','catalog-warning','catalog-schema','catalog-kind','catalog-query','catalog-filter','catalog-filter-submit','catalog-pagination','catalog-prev','catalog-next','catalog-objects','catalog-object-name','catalog-columns','catalog-keys','catalog-fks','relation-section','relation-title','relation-open','relation-generate','relation-status','relation-summary','relation-warning','relation-manual-form','relation-manual-from','relation-manual-source-cols','relation-manual-to','relation-manual-target-cols','relation-manual-submit','relation-filter','relation-origin','relation-decision','relation-query','relation-filter-submit','relation-pagination','relation-prev','relation-next','relation-rows','semantic-section','semantic-title','semantic-status','semantic-summary','semantic-warning','semantic-form','semantic-edit-title','semantic-label','semantic-role','semantic-role-help','semantic-aliases','semantic-unit-label','semantic-unit','semantic-grain-label','semantic-grain','semantic-description','semantic-save','semantic-cancel','semantic-rows','semantic-generate','semantic-generation-status'];
+    const ids=['name','server','port','database','username','schemas','password','enabled','trust','source-form','form-title','save','cancel','current-source','source-key','tls-option','source-list','source-status','refresh','account-label','account-logout','catalog-section','catalog-source-name','catalog-content','catalog-detail','catalog-scan','catalog-scan-hint','catalog-status','catalog-version','catalog-summary','catalog-warning','catalog-schema','catalog-kind','catalog-query','catalog-filter','catalog-filter-submit','catalog-pagination','catalog-prev','catalog-next','catalog-objects','catalog-object-name','catalog-columns','catalog-keys','catalog-fks','relation-section','relation-title','relation-open','relation-generate','relation-status','relation-summary','relation-warning','relation-manual-form','relation-manual-from','relation-manual-source-cols','relation-manual-to','relation-manual-target-cols','relation-manual-submit','relation-filter','relation-origin','relation-decision','relation-query','relation-filter-submit','relation-pagination','relation-prev','relation-next','relation-rows','semantic-section','semantic-title','semantic-metrics','semantic-status','semantic-summary','semantic-warning','semantic-form','semantic-edit-title','semantic-label','semantic-role','semantic-role-help','semantic-aliases','semantic-unit-label','semantic-unit','semantic-grain-label','semantic-grain','semantic-description','semantic-save','semantic-cancel','semantic-rows','semantic-generate','semantic-generation-status','metric-section','metric-title','metric-status','metric-table-status','metric-semantic','metric-new','metric-form','metric-form-title','metric-label','metric-aliases','metric-calculation','metric-value-label','metric-value','metric-sign-fields','metric-sign-column','metric-positive','metric-negative','metric-confirm-label','metric-confirm','metric-confirm-text','metric-description','metric-save','metric-cancel','metric-rows','metric-condition-1','metric-values-1','metric-condition-2','metric-values-2','metric-condition-3','metric-values-3','metric-condition-4','metric-values-4'];
     const elements=Object.fromEntries(ids.map(id=>[id,new Element()]));
     globalThis.document={body:{dataset:{authMode:'users',role:'admin',displayName:'Admin'}},getElementById:id=>elements[id],createElement:()=>new Element()};
     globalThis.window={addEventListener(){},location:{replace(){},reload(){}}};
     const requests=[],source={id:'src1',name:'DWH',server:'sql',port:1433,database:'DWH',schemas:['sale'],enabled:true,trust_server_certificate:false,last_test_status:'connected',last_test_at:1760000000};
     const snapshot={id:'snap1',version:1,source_revision:1,stale:false,checked_at:1760000000,object_count:1,table_count:1,view_count:0,column_count:1,primary_key_count:0,unique_key_count:0,foreign_key_count:0,resolved_schemas:['sale'],unresolved_schemas:[]};
-    let scanned=false,generated=false,validated=false,decision='pending',hasSemantics=false,semantic=null;
+    let scanned=false,generated=false,validated=false,decision='pending',hasSemantics=false,semantic=null,metric=null;
     const hint={label:'مبلغ',role:'amount',unit:'',grain:'',description:'',aliases:[],reason:'نوع داده',origin:'suggested',decision:'pending',revision:1};
     const relation={id:'r1',origin:'suggested',score:85,source_name:'sale.Invoice',target_name:'sale.Product',
         source_kind:'table',target_kind:'table',pairs:[{source:'Product_ID',target:'ID'}],reasons:['نوع داده سازگار']};
@@ -36,6 +36,26 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
         else if(url.endsWith('/objects/1/semantics/1/decision')){const b=JSON.parse(options.body);assert.equal(b.expected_revision,2);semantic={...semantic,decision:b.decision,revision:3};data=semantic}
         else if(url.endsWith('/objects/1/semantics/1')){const b=JSON.parse(options.body);assert.equal(b.expected_revision,1);semantic={...semantic,...b,origin:'manual',decision:'pending',revision:2};data=semantic}
         else if(url.endsWith('/objects/1/semantics'))data={snapshot,current:true,name:'sale.Invoice',kind:'table',counts:semantic?{[semantic.decision]:1}:{},table:null,columns:[{ordinal:1,name:'Amount',type:'sys.decimal',semantic}]};
+        else if(url.endsWith('/objects/1/metrics/m1/decision')){
+            const body=JSON.parse(options.body);assert.equal(body.decision,'approved');assert.equal(body.expected_context,'review-token');
+            metric={...metric,decision:'approved',usable:true,revision:2};data=metric;
+        }
+        else if(url.endsWith('/objects/1/metrics')&&options.method==='POST'){
+            const body=JSON.parse(options.body);
+            assert.equal(body.calculation,'signed_sum');assert.equal(body.value_column,1);
+            assert.deepEqual(body.conditions,[{column:3,values:['2','11']}]);
+            assert.deepEqual(body.sign,{column:2,positive:['0'],negative:['1']});
+            assert.equal(body.aggregation_confirmed,true);
+            metric={...body,id:'m1',decision:'pending',revision:1,ready:true,usable:false,issues:[],review_context:'review-token',unit:'ریال',
+                preview:{formula:'جمع فروش منهای برگشت',filters:['وضعیت ۲ و ۱۱'],null_policy:'مقدار تهی حذف می‌شود.'}};data=metric;
+        }
+        else if(url.endsWith('/objects/1/metrics')){
+            data={snapshot,current:true,name:'sale.Invoice',kind:'table',table:{decision:'approved',role:'fact',grain:'ردیف فاکتور'},
+                columns:[{ordinal:1,name:'Amount',can_sum:true,can_distinct:true,can_filter:true,can_sign:true,semantic},
+                    {ordinal:2,name:'Is_Return',can_sum:false,can_distinct:false,can_filter:true,can_sign:true,semantic:{label:'برگشت',decision:'approved'}},
+                    {ordinal:3,name:'Status',can_sum:true,can_distinct:true,can_filter:true,can_sign:true,semantic:{label:'وضعیت',decision:'approved'}}],
+                metrics:metric?[metric]:[]};
+        }
         else if(url.includes('/objects?'))data={snapshot,total:1,offset:0,limit:50,objects:[{object_no:1,schema_name:'sale',object_name:'Invoice',kind:'table',column_count:1,key_count:0,fk_count:0}]};
         else if(url.endsWith('/objects/1'))data={snapshot,object:{schema:'sale',name:'Invoice',columns:[{ordinal:1,name:'Amount',type_schema:'sys',type:'decimal',max_length_bytes:9,precision:18,scale:2,nullable:false,identity:false,computed:false}],keys:[],foreign_keys:[]}};
         else throw Error('Unexpected request: '+url);
@@ -94,5 +114,28 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
     await semActions.children[1].fire('click');
     assert.equal(semantic.decision,'approved');
     assert.match(elements['semantic-summary'].textContent,/تأیید: 1/);
+    const metricButton=elements['catalog-objects'].children[0].children.at(-1).children[2];
+    await metricButton.fire('click');
+    assert.equal(elements['metric-section'].hidden,false);
+    assert.equal(elements['semantic-section'].hidden,true);
+    await elements['metric-new'].fire('click');
+    assert.equal(elements['metric-form'].hidden,false);
+    elements['metric-label'].value='فروش خالص';
+    elements['metric-calculation'].value='signed_sum';
+    await elements['metric-calculation'].fire('change');
+    elements['metric-value'].value='1';elements['metric-sign-column'].value='2';
+    elements['metric-positive'].value='۰';elements['metric-negative'].value='۱';
+    elements['metric-condition-1'].value='3';elements['metric-values-1'].value='۲،۱۱';
+    elements['metric-confirm'].checked=true;
+    await elements['metric-form'].fire('submit');
+    assert.equal(metric.label,'فروش خالص');
+    const card=elements['metric-rows'].children[0];
+    assert.match(card.children[2].textContent,/منهای برگشت/);
+    await card.children.at(-1).children[1].fire('click');
+    assert.equal(metric.usable,true);
+    assert.match(elements['metric-rows'].children[0].children[1].textContent,/آماده استفاده/);
+    await elements['metric-semantic'].fire('click');
+    assert.equal(elements['metric-section'].hidden,true);
+    assert.equal(elements['semantic-section'].hidden,false);
 
 });

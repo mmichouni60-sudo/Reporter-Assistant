@@ -180,3 +180,37 @@ class SourceApiTests(TestCase):
         self.login("viewer")
         self.assertEqual(self.client.get(obj).status_code,403)
         self.assertEqual(self.client.post(generate,headers=HEADERS).status_code,403)
+
+    def test_metric_api_permissions_review_and_redaction(self):
+        from test_source_metrics import metric_data,signed_spec
+        self.login()
+        item=self.client.post("/api/data-sources",headers=HEADERS,json=BODY|{"schemas":["sale"]}).json()
+        uri="/api/data-sources/"+item["id"]
+        with patch("app.data_sources.probe",return_value=True):
+            self.client.post(uri+"/test",headers=HEADERS)
+        with patch("app.source_catalog.read_catalog",return_value=metric_data()):
+            snap=self.client.post(uri+"/catalog/scan",headers=HEADERS).json()["snapshot"]["id"]
+        base=uri+"/catalog/"+snap+"/objects/1";path=base+"/metrics"
+        self.assertEqual(self.client.post(path,json=signed_spec().model_dump()).status_code,403)
+        saved=self.client.post(path,headers=HEADERS,json=signed_spec().model_dump())
+        self.assertEqual(saved.status_code,201,saved.text)
+        m=saved.json();self.assertFalse(m["ready"])
+        decision={"decision":"approved","expected_revision":m["revision"],"expected_context":m["review_context"]}
+        self.assertEqual(self.client.put(path+"/"+m["id"]+"/decision",headers=HEADERS,json=decision).status_code,409)
+        for ordinal,role,label,kwargs in [(0,"fact","فاکتور",{"grain":"قلم فاکتور"}),(2,"amount","مبلغ",{"unit":"ریال"}),
+            (3,"status","وضعیت",{}),(4,"flag","برگشت",{})]:
+            endpoint=base+"/semantics/"+str(ordinal)
+            r=self.client.put(endpoint,headers=HEADERS,json={"label":label,"role":role,"expected_revision":0}|kwargs)
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertEqual(self.client.put(endpoint+"/decision",headers=HEADERS,json={"decision":"approved","expected_revision":1}).status_code,200)
+        m=self.client.get(path).json()["metrics"][0]
+        self.assertTrue(m["ready"])
+        response=self.client.put(path+"/"+m["id"]+"/decision",headers=HEADERS,json={"decision":"approved","expected_revision":m["revision"],"expected_context":m["review_context"]})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertTrue(response.json()["usable"])
+        events=audit_store().list()["events"]
+        self.assertTrue(any(e["action"]=="metric_decide" and e["target_id"]==m["id"] for e in events))
+        self.assertNotIn("فروش خالص",str(events))
+        self.login("viewer")
+        self.assertEqual(self.client.get(path).status_code,403)
+        self.assertEqual(self.client.post(path,headers=HEADERS,json=signed_spec().model_dump()).status_code,403)

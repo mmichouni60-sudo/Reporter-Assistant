@@ -166,8 +166,14 @@ class DeploymentTests(TestCase):
         relationships.decide(item["id"],snap["id"],rid,Decision(decision="rejected",expected_revision=1))
         from app.source_semantics import SemanticStore, SemanticEdit
         semantics=SemanticStore(sources)
-        saved=semantics.edit(item["id"],snap["id"],1,0,SemanticEdit(label="داده تجاری",role="other",expected_revision=0))
+        saved=semantics.edit(item["id"],snap["id"],1,0,SemanticEdit(label="داده تجاری",role="fact",grain="یک ردیف تجاری",expected_revision=0))
         semantics.decide(item["id"],snap["id"],1,0,Decision(decision="approved",expected_revision=saved["revision"]))
+        from app.source_metrics import MetricStore, MetricEdit, MetricDecision
+        metrics=MetricStore(sources)
+        metric=metrics.save(item["id"],snap["id"],1,MetricEdit(label="تعداد",calculation="count_rows",expected_revision=0))
+        approved=metrics.decide(item["id"],snap["id"],1,metric["id"],MetricDecision(decision="approved",
+            expected_revision=metric["revision"],expected_context=metric["review_context"]))
+        self.assertTrue(approved["usable"])
         backup=self.backup()
         self.assertFalse((backup/key.name).exists())
         recovered=recover_backup(backup,self.root/"catalog-recovered")
@@ -178,3 +184,5 @@ class DeploymentTests(TestCase):
         self.assertEqual(restored_relations.list(item["id"],snap["id"],decision="rejected")["relationships"][0]["id"],rid)
         restored_semantics=SemanticStore(SourceStore(recovered/"data_sources.sqlite3",key))
         self.assertEqual(restored_semantics.object(item["id"],snap["id"],1)["table"]["decision"],"approved")
+        restored_metrics=MetricStore(SourceStore(recovered/"data_sources.sqlite3",key))
+        self.assertTrue(restored_metrics.list(item["id"],snap["id"],1)["metrics"][0]["usable"])
