@@ -1,0 +1,235 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+from app.main import app
+from app.auth_store import account_store
+from app.data_sources import source_store
+from app.audit_log import audit_store
+from app.security import RateLimiter
+
+PASSWORD="test-password-long"
+SECRET="database-secret-no-log"
+HEADERS={"x-reporter-request":"1"}
+BODY={"name":"Test","server":"sql.local","database":"Sales","username":"reader","password":SECRET,"schemas":["dbo"]}
+
+class SourceApiTests(TestCase):
+    def setUp(self):
+        temp=TemporaryDirectory();self.addCleanup(temp.cleanup);root=Path(temp.name)
+        env={"APP_AUTH_MODE":"users","APP_SESSION_SECURE":"no","APP_ALLOWED_HOSTS":"testserver",
+             "REPORT_LICENSE_MODE":"development","REPORT_LICENSE_FILE":"",
+             "REPORT_USERS_DB":str(root/"users.sqlite3"),"REPORT_AUDIT_DB":str(root/"audit.sqlite3"),
+             "REPORT_SOURCES_DB":str(root/"sources.sqlite3"),"REPORT_SOURCES_KEY_FILE":str(root/"sources.key"),
+             "REPORT_SOURCE_ALLOW_UNTRUSTED_TLS":"no"}
+        for ctx in (patch.dict("os.environ",env),patch("app.licensing.PUBLIC_KEY_PATH",root/"absent.pem"),
+                    patch("app.security.rate_limiter",RateLimiter()),patch("app.auth_store.PASSWORD_ROUNDS",1000)):
+            ctx.start();self.addCleanup(ctx.stop)
+        self.client=TestClient(app)
+        account_store().create("admin","Admin",PASSWORD,"admin",bootstrap=True)
+        account_store().create("viewer","Viewer",PASSWORD,"viewer")
+        source_store().init_key()
+
+    def login(self,username="admin"):
+        self.assertEqual(self.client.post("/api/auth/login",json={"username":username,"password":PASSWORD},headers=HEADERS).status_code,200)
+
+    def test_permission_and_csrf(self):
+        self.assertEqual(self.client.get("/api/data-sources").status_code,401)
+        self.login("viewer")
+        self.assertEqual(self.client.get("/api/data-sources").status_code,403)
+        self.assertEqual(self.client.post("/api/data-sources",headers=HEADERS,json=BODY).status_code,403)
+        self.assertEqual(self.client.get("/sources",follow_redirects=False).headers["location"],"/dashboard")
+        self.login()
+        self.assertEqual(self.client.get("/sources").status_code,200)
+        self.assertEqual(self.client.post("/api/data-sources",json=BODY).status_code,403)
+
+    def test_source_registration_and_audit_redaction(self):
+        self.login()
+        response=self.client.post("/api/data-sources",headers=HEADERS,json=BODY)
+        self.assertEqual(response.status_code,201,response.text)
+        item=response.json()
+        self.assertEqual(item["engine"],"sqlserver")
+        self.assertNotIn(SECRET,response.text)
+        listing=self.client.get("/api/data-sources")
+        self.assertNotIn(SECRET,listing.text)
+        self.assertTrue(listing.json()["key_initialized"])
+        with patch("app.data_sources.probe",return_value=False):
+            response=self.client.post("/api/data-sources/"+item["id"]+"/test",headers=HEADERS)
+        self.assertEqual(response.json()["last_test_status"],"failed")
+        events=audit_store().list()["events"]
+        self.assertEqual(events[0]["action"],"source_test")
+        self.assertEqual(events[0]["outcome"],"error")
+        self.assertEqual(events[0]["target_id"],item["id"])
+        self.assertNotIn(SECRET,str(events))
+
+    def test_reject_invalid_secret_and_untrusted_certificate(self):
+        self.login()
+        for body in (BODY|{"password":SECRET+"\x00"}, BODY|{"trust_server_certificate":True}, BODY|{"oops":SECRET}):
+            response=self.client.post("/api/data-sources",headers=HEADERS,json=body)
+            self.assertEqual(response.status_code,422,response.text)
+            self.assertNotIn(SECRET,response.text)
+        self.assertEqual(self.client.get("/api/data-sources").json()["sources"],[])
+
+    def test_edit_test_and_disable(self):
+        self.login()
+        item=self.client.post("/api/data-sources",headers=HEADERS,json=BODY).json()
+        uri="/api/data-sources/"+item["id"]
+        with patch("app.data_sources.probe",return_value=True):
+            result=self.client.post(uri+"/test",headers=HEADERS)
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(result.json()["last_test_status"],"connected")
+        changed=self.client.put(uri,headers=HEADERS,json=BODY|{"password":None,"enabled":False})
+        self.assertEqual(changed.status_code,200,changed.text)
+        self.assertIsNone(changed.json()["last_test_status"])
+        self.assertEqual(self.client.post(uri+"/test",headers=HEADERS).status_code,409)
+        self.assertEqual(self.client.put(uri,headers=HEADERS,json=BODY|{"password":None,"server":"other.local"}).status_code,409)
+
+    def test_catalog_permissions_versions_pagination_and_audit(self):
+        from test_source_catalog import example
+        self.login()
+        item=self.client.post("/api/data-sources",headers=HEADERS,json=BODY).json()
+        uri="/api/data-sources/"+item["id"]
+        catalog=uri+"/catalog"
+        self.assertEqual(self.client.get(catalog).json()["snapshots"],[])
+        self.assertEqual(self.client.post(catalog+"/scan",headers=HEADERS).status_code,409)
+        with patch("app.data_sources.probe",return_value=True):
+            self.assertEqual(self.client.post(uri+"/test",headers=HEADERS).status_code,200)
+        self.assertEqual(self.client.post(catalog+"/scan").status_code,403)
+        with patch("app.source_catalog.read_catalog",return_value=example()) as read:
+            response=self.client.post(catalog+"/scan",headers=HEADERS)
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(read.call_args.args[1],SECRET)
+        snapshot=response.json()["snapshot"]
+        path=catalog+"/"+snapshot["id"]+"/objects"
+        result=self.client.get(path+"?limit=1&kind=view")
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(result.json()["total"],1)
+        detail=self.client.get(path+"/"+str(result.json()["objects"][0]["object_no"]))
+        self.assertEqual(detail.json()["object"]["kind"],"view")
+        self.assertNotIn(SECRET,detail.text)
+        self.assertEqual(self.client.get(path+"?limit=101").status_code,422)
+        self.assertEqual(self.client.get(path+"/0").status_code,422)
+        self.assertTrue(any(e["action"]=="catalog_scan" and e["outcome"]=="success" and e["target_id"]==item["id"] for e in audit_store().list()["events"]))
+        self.login("viewer")
+        for endpoint in (catalog,path):
+            self.assertEqual(self.client.get(endpoint).status_code,403)
+        self.assertEqual(self.client.post(catalog+"/scan",headers=HEADERS).status_code,403)
+
+    def test_failed_catalog_scan_no_sensitive_error(self):
+        from app.source_catalog import CatalogReadError
+        self.login()
+        item=self.client.post("/api/data-sources",headers=HEADERS,json=BODY).json()
+        uri="/api/data-sources/"+item["id"]
+        with patch("app.data_sources.probe",return_value=True):
+            self.client.post(uri+"/test",headers=HEADERS)
+        with patch("app.source_catalog.read_catalog",side_effect=CatalogReadError("خطای اسکن")):
+            result=self.client.post(uri+"/catalog/scan",headers=HEADERS)
+        self.assertEqual(result.status_code,503)
+        self.assertNotIn(SECRET,result.text)
+        self.assertEqual(self.client.get(uri+"/catalog").json()["snapshots"],[])
+
+    def test_relationship_admin_generate_validate_decide(self):
+        from test_source_relationships import fixture,good
+        self.login()
+        item=self.client.post("/api/data-sources",headers=HEADERS,json=BODY|{"schemas":["sale"]}).json()
+        uri="/api/data-sources/"+item["id"]
+        with patch("app.data_sources.probe",return_value=True):
+            self.client.post(uri+"/test",headers=HEADERS)
+        with patch("app.source_catalog.read_catalog",return_value=fixture()):
+            snap=self.client.post(uri+"/catalog/scan",headers=HEADERS).json()["snapshot"]["id"]
+        path=uri+"/catalog/"+snap+"/relationships"
+        self.assertEqual(self.client.post(path+"/generate").status_code,403)
+        self.assertEqual(self.client.post(path+"/generate",headers=HEADERS).status_code,200)
+        items=self.client.get(path+"?query=sale.Fact_Invoice").json()["relationships"]
+        self.assertTrue(items)
+        relation=items[0];rid=relation["id"]
+        endpoint=path+"/"+rid
+        self.assertEqual(self.client.put(endpoint+"/decision",headers=HEADERS,json={"decision":"approved","expected_revision":1}).status_code,409)
+        with patch("app.source_relationships.validate_live",return_value=good()):
+            self.assertEqual(self.client.post(endpoint+"/validate",headers=HEADERS).status_code,200)
+        self.assertEqual(self.client.put(endpoint+"/decision",headers=HEADERS,json={"decision":"approved","expected_revision":2}).status_code,200)
+        self.assertEqual(self.client.get(path+"?decision=approved").json()["total"],1)
+        self.assertTrue(any(e["action"]=="relationship_decide" and e["target_id"]==rid for e in audit_store().list()["events"]))
+        self.login("viewer")
+        self.assertEqual(self.client.get(path).status_code,403)
+        self.assertEqual(self.client.post(endpoint+"/validate",headers=HEADERS).status_code,403)
+
+    def test_semantics_admin_review_edit_and_audit(self):
+        from test_source_semantics import data
+        self.login()
+        item=self.client.post("/api/data-sources",headers=HEADERS,json=BODY|{"schemas":["sale","other"]}).json()
+        uri="/api/data-sources/"+item["id"]
+        with patch("app.data_sources.probe",return_value=True):
+            self.client.post(uri+"/test",headers=HEADERS)
+        with patch("app.source_catalog.read_catalog",return_value=data()):
+            snap=self.client.post(uri+"/catalog/scan",headers=HEADERS).json()["snapshot"]["id"]
+        path=uri+"/catalog/"+snap
+        generate=path+"/semantics/generate";obj=path+"/objects/1/semantics";column=obj+"/3"
+        self.assertEqual(self.client.post(generate).status_code,403)
+        self.assertEqual(self.client.post(generate,headers=HEADERS).status_code,200)
+        result=self.client.get(obj).json()
+        self.assertEqual(result["columns"][2]["semantic"]["role"],"amount")
+        spec={"label":"مبلغ خالص","role":"amount","unit":"ریال","expected_revision":1}
+        self.assertEqual(self.client.put(column,json=spec).status_code,403)
+        saved=self.client.put(column,json=spec,headers=HEADERS)
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertEqual(self.client.put(column+"/decision",headers=HEADERS,json={"decision":"approved","expected_revision":2}).status_code,200)
+        self.assertEqual(self.client.put(column,json=spec,headers=HEADERS).status_code,409)
+        self.assertTrue(any(e["action"]=="semantic_decide" and e["target_id"]==saved.json()["id"] for e in audit_store().list()["events"]))
+        self.assertNotIn("مبلغ خالص",str(audit_store().list()))
+        self.login("viewer")
+        self.assertEqual(self.client.get(obj).status_code,403)
+        self.assertEqual(self.client.post(generate,headers=HEADERS).status_code,403)
+
+    def test_metric_api_permissions_review_and_redaction(self):
+        from test_source_metrics import metric_data,signed_spec
+        self.login()
+        item=self.client.post("/api/data-sources",headers=HEADERS,json=BODY|{"schemas":["sale"]}).json()
+        uri="/api/data-sources/"+item["id"]
+        with patch("app.data_sources.probe",return_value=True):
+            self.client.post(uri+"/test",headers=HEADERS)
+        with patch("app.source_catalog.read_catalog",return_value=metric_data()):
+            snap=self.client.post(uri+"/catalog/scan",headers=HEADERS).json()["snapshot"]["id"]
+        base=uri+"/catalog/"+snap+"/objects/1";path=base+"/metrics"
+        self.assertEqual(self.client.post(path,json=signed_spec().model_dump()).status_code,403)
+        saved=self.client.post(path,headers=HEADERS,json=signed_spec().model_dump())
+        self.assertEqual(saved.status_code,201,saved.text)
+        m=saved.json();self.assertFalse(m["ready"])
+        decision={"decision":"approved","expected_revision":m["revision"],"expected_context":m["review_context"]}
+        self.assertEqual(self.client.put(path+"/"+m["id"]+"/decision",headers=HEADERS,json=decision).status_code,409)
+        for ordinal,role,label,kwargs in [(0,"fact","فاکتور",{"grain":"قلم فاکتور"}),(2,"amount","مبلغ",{"unit":"ریال"}),
+            (3,"status","وضعیت",{}),(4,"flag","برگشت",{})]:
+            endpoint=base+"/semantics/"+str(ordinal)
+            r=self.client.put(endpoint,headers=HEADERS,json={"label":label,"role":role,"expected_revision":0}|kwargs)
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertEqual(self.client.put(endpoint+"/decision",headers=HEADERS,json={"decision":"approved","expected_revision":1}).status_code,200)
+        m=self.client.get(path).json()["metrics"][0]
+        self.assertTrue(m["ready"])
+        response=self.client.put(path+"/"+m["id"]+"/decision",headers=HEADERS,json={"decision":"approved","expected_revision":m["revision"],"expected_context":m["review_context"]})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertTrue(response.json()["usable"])
+        events=audit_store().list()["events"]
+        self.assertTrue(any(e["action"]=="metric_decide" and e["target_id"]==m["id"] for e in events))
+        self.assertNotIn("فروش خالص",str(events))
+        self.login("viewer")
+        self.assertEqual(self.client.get(path).status_code,403)
+        self.assertEqual(self.client.post(path,headers=HEADERS,json=signed_spec().model_dump()).status_code,403)
+
+    def test_metric_preview_api_requires_admin_csrf_and_audit_no_data(self):
+        account_store().create("analyst","Analyst",PASSWORD,"analyst")
+        path="/api/data-sources/"+"a"*32+"/catalog/"+"b"*32+"/objects/1/metrics/"+"c"*32+"/preview"
+        body={"expected_revision":2,"expected_context":"d"*64}
+        with patch("app.source_api.SourcePreview.run",return_value={"rows":[{"value":"98765432123456789"}]}) as run:
+            self.assertEqual(self.client.post(path,json=body,headers=HEADERS).status_code,401)
+            for role in ("viewer","analyst"):
+                self.login(role)
+                self.assertEqual(self.client.post(path,json=body,headers=HEADERS).status_code,403)
+            self.login()
+            self.assertEqual(self.client.post(path,json=body).status_code,403)
+            self.assertEqual(self.client.post(path,json=body|{"sql":"not allowed"},headers=HEADERS).status_code,422)
+            run.assert_not_called()
+            self.assertEqual(self.client.post(path,json=body,headers=HEADERS).json()["rows"][0]["value"],"98765432123456789")
+            run.assert_called_once()
+        events=audit_store().list()["events"]
+        self.assertTrue(any(e["action"]=="metric_preview" and e["target_id"]=="c"*32 and e["outcome"]=="success" for e in events))
+        self.assertNotIn("98765432123456789",str(events))

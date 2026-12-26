@@ -1,0 +1,55 @@
+[data-account-only],[data-admin-only]{display:none!important}
+body[data-auth-mode=users] [data-legacy-only]{display:none!important}
+body[data-auth-mode=users] [data-account-only]{display:block!important}
+body[data-role=admin] [data-admin-only]{display:block!important}
+body[data-role=viewer] [data-analyst-only]{display:none!important}
+.account-sidebar{margin-top:18px;border-top:1px solid #334b68;padding-top:10px;font-size:12px;overflow-wrap:anywhere}
+.account-sidebar button{width:100%;margin-inline:0;background:#475569}
+.auth-page{display:grid;place-items:center;min-height:100vh;background:#edf2f7;padding:18px}
+.auth-page main{max-width:460px;margin:0;padding:0;width:100%}
+.auth-panel{padding:28px;background:#fff;border:1px solid #dce3ed;border-radius:14px}
+.auth-panel h1{font-size:24px;margin-top:0}.auth-panel p,.accounts-main .hint{font-size:13px;color:#475569}
+.auth-panel form,.accounts-main form{margin:0;border:0;padding:0;background:transparent}
+.auth-panel label,.accounts-main label{font-size:13px;margin:12px 0;color:#334155}
+.auth-panel input,.accounts-main input,.accounts-main select{display:block;width:100%;max-width:none;padding:9px;border:1px solid #aab9ca;border-radius:7px;background:white;color:#172338;font:inherit}
+.auth-panel button{width:100%;margin-inline:0}
+.accounts-main{max-width:1150px}.accounts-main h1{margin-top:0}
+.accounts-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px;align-items:start}
+.accounts-grid section{margin:0;padding:18px}
+.accounts-grid h2{margin-top:0;font-size:18px}
+.accounts-main .inline-check{display:flex;align-items:center;gap:8px}.accounts-main .inline-check input{width:auto}
+.accounts-main .scroll{margin-top:16px}.accounts-main table button{font-size:12px;padding:5px 10px;margin:0}
+.accounts-main .warning{font-size:13px}
+.accounts-main input[type=password],.auth-panel input[type=password],.auth-panel input[name=username]{direction:ltr}
+@media print{.account-sidebar{display:none!important}}
+
+.accounts-main [hidden]{display:none!important}
+
+#semantic-section table{white-space:normal;table-layout:auto;font-size:13px}
+#semantic-section th,#semantic-section td{white-space:normal;overflow-wrap:anywhere;vertical-align:top;padding:9px 7px}
+#semantic-section td:nth-child(1){min-width:120px;max-width:185px}
+#semantic-section td:nth-child(2){min-width:130px;font-size:14px}
+#semantic-section td:nth-child(3){min-width:130px}
+#semantic-section td:nth-child(4),#semantic-section td:nth-child(5){min-width:90px}
+#semantic-section td:nth-child(6){min-width:95px}
+#semantic-section td:last-child{min-width:105px}
+#semantic-section button{white-space:normal;margin:2px}
+#semantic-section .semantic-technical{display:block;direction:ltr;unicode-bidi:isolate;text-align:left;font-family:Consolas,monospace;font-size:12px}
+#semantic-section .semantic-secondary{display:block;color:#475569;font-size:11px;margin-top:3px;line-height:1.55}
+#semantic-section details summary{color:#334155;cursor:pointer;font-size:12px}
+#semantic-section td p{margin:2px 0;font-size:12px}
+#semantic-role-help{display:block;margin-top:5px}
+
+#metric-section .metric-item{padding:14px;border:1px solid #dce3ed;border-radius:10px;margin:12px 0;overflow-wrap:anywhere}
+#metric-section .metric-item h3{margin:0 0 6px}
+#metric-section .metric-item p{margin:6px 0}
+#metric-section .metric-item ul{padding-inline-start:20px}
+#metric-section h4{margin-bottom:4px}
+#metric-section .accounts-grid{gap:10px}
+
+#metric-section .metric-preview{margin-top:16px;padding:12px;border-top:1px solid #dce3ed;background:#f8fafc;border-radius:8px}
+#metric-section .metric-preview label{display:block;max-width:440px;margin:10px 0}
+#metric-section .metric-preview select{display:block;width:100%;margin-top:4px}
+#metric-section .metric-preview-result .numeric{direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums;white-space:nowrap}
+#metric-section .metric-preview-result p{font-size:12px;color:#475569}
+#metric-section .metric-preview-result .warning{color:#92400e}

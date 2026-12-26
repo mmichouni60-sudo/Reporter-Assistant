@@ -2,3 +2,23 @@
 .venv/
 __pycache__/
 *.pyc
+/data/
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+# Never commit operational credentials, TLS key material or backup files.
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.crt
+*.cer
+/backups/
+/logs/
+*.log
+# Issued licenses may contain customer names and entitlement; keep out of Git.
+license.json
+*.license.json

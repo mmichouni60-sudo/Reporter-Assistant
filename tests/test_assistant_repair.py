@@ -2,7 +2,7 @@
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from app.assistant_engine import validate_or_repair_sql
 
 BASE = (
@@ -28,6 +28,7 @@ def fake_client(repaired_sql):
     return client
 
 
+@patch.dict('os.environ', {'OPENAI_MODEL': 'test-model', 'OPENAI_FALLBACK_MODEL': ''})
 class RepairTests(unittest.TestCase):
     def test_valid_sql_never_calls_model_again(self):
         client = fake_client(VALID)

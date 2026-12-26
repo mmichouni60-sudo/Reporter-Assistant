@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>منابع داده | دستیار گزارش‌ساز</title><link rel="stylesheet" href="/ui-assets/css/layout.css?v=20261218-view1"><link rel="stylesheet" href="/ui-assets/css/accounts.css?v=20261224-preview1"></head>
+<body data-auth-mode="legacy"><aside><h2>Reporter AI</h2><nav><a data-analyst-only href="/assistant">گفت‌وگوی هوشمند</a><a href="/dashboard">داشبورد مدیریتی</a><a data-admin-only href="/users">مدیریت کاربران</a><a href="/audit" data-admin-only>رویدادها و امنیت</a><a href="/sources" data-admin-only>منابع داده</a><a data-account-only href="/account">حساب کاربری</a></nav><div data-account-only class="account-sidebar"><p id="account-label"></p><button id="account-logout" type="button">خروج از حساب</button></div></aside>
+
+<main class="accounts-main">
+<h1>مرکز دانش — منابع داده</h1>
+<section><h2>منبع گزارش‌های فعلی</h2><p id="current-source"></p><p class="hint">گزارش‌ها و داشبورد موجود همچنان از تنظیمات قبلی استفاده می‌کنند. منابع جدید برای مرحله شناخت دیتابیس هستند و به‌طور خودکار جایگزین منبع گزارش نمی‌شوند.</p></section>
+<p id="source-key" role="status"></p>
+<section><h2 id="form-title">ثبت منبع داده جدید</h2><form id="source-form">
+<div class="accounts-grid"><label>نام نمایشی منبع<input id="name" required maxlength="100" placeholder="دیتابیس شرکت"></label>
+<label>نوع دیتابیس<select disabled><option>Microsoft SQL Server</option></select></label>
+<label>نام سرور یا IP<input id="server" required dir="ltr" maxlength="253" placeholder="sql.company.local"></label>
+<label>پورت TCP<input id="port" required dir="ltr" type="number" min="1" max="65535" value="1433"></label>
+<label>نام دیتابیس<input id="database" required dir="ltr" maxlength="128"></label>
+<label>کاربر دیتابیس (فقط خواندنی)<input id="username" required dir="ltr" maxlength="128" autocomplete="off"></label>
+<label>رمز عبور دیتابیس<input id="password" dir="ltr" type="password" maxlength="512" autocomplete="new-password" required></label>
+<label>Schemaهای مجاز (با ویرگول جدا کنید)<input id="schemas" required dir="ltr" placeholder="sale, Store"></label></div>
+<label class="inline-check"><input id="enabled" type="checkbox" checked> منبع فعال باشد</label>
+<label id="tls-option" class="inline-check" hidden><input id="trust" type="checkbox"> عدم بررسی اعتبار گواهی سرور (فقط آزمون و شناخت محلی؛ ناامن برای بهره‌برداری)</label>
+<p class="hint">برای هر منبع یک حساب SQL فقط با دسترسی‌های خواندن لازم ایجاد کنید. رمز در پاسخ سامانه نمایش داده نمی‌شود.</p>
+<button id="save" type="submit">ثبت منبع</button><button id="cancel" type="button" hidden>انصراف</button>
+</form></section>
+<p id="source-status" role="status"></p>
+<section><h2>منابع ثبت‌شده</h2><button id="refresh" type="button">به‌روزرسانی</button>
+<div class="scroll"><table><thead><tr><th>نام منبع</th><th>سرور</th><th>دیتابیس</th><th>Schemaها</th><th>وضعیت</th><th>آخرین آزمون اتصال</th><th>عملیات</th></tr></thead><tbody id="source-list"></tbody></table></div></section>
+
+<section id="catalog-section" hidden>
+<h2>کاتالوگ ساختار: <span id="catalog-source-name"></span></h2>
+<p class="hint">فقط فراداده قابل مشاهده به حساب SQL را می‌خواند؛ هیچ رکورد عملیاتی، تعریف View یا داده‌ای برای AI ارسال نمی‌شود. روابط نمایش‌داده‌شده فقط کلیدهای خارجی ثبت‌شده بین Schemaهای مجاز هستند.</p>
+<button id="catalog-scan" type="button">اسکن ساختار دیتابیس</button>
+<p id="catalog-scan-hint" class="hint"></p><p id="catalog-status" role="status"></p>
+<div id="catalog-content" hidden>
+<label>نسخه کاتالوگ<select id="catalog-version"></select></label>
+<div id="catalog-summary" class="hint"></div><p id="catalog-warning" class="warning" role="status"></p>
+<button id="relation-open" type="button">روابط جداول</button>
+<button id="semantic-generate" type="button">شناسایی / به‌روزرسانی پیشنهادها</button>
+<p id="semantic-generation-status" class="hint" role="status"></p>
+<form id="catalog-filter" class="accounts-grid">
+<label>Schema<select id="catalog-schema"><option value="">همه</option></select></label>
+<label>نوع شیء<select id="catalog-kind"><option value="">همه</option><option value="table">جدول</option><option value="view">View</option></select></label>
+<label>جست‌وجوی نام<input id="catalog-query" maxlength="257" dir="ltr" placeholder="Fact_Invoice یا sale.Fact_Invoice"></label>
+<div><button id="catalog-filter-submit" type="submit">جست‌وجو</button></div></form>
+<p id="catalog-pagination" class="hint"></p><button id="catalog-prev" type="button">صفحه قبل</button><button id="catalog-next" type="button">صفحه بعد</button>
+<div class="scroll"><table><thead><tr><th>Schema</th><th>نام شیء</th><th>نوع</th><th>ستون‌ها</th><th>کلیدها</th><th>روابط رسمی</th><th>جزئیات</th></tr></thead><tbody id="catalog-objects"></tbody></table></div>
+<div id="catalog-detail" hidden>
+<h3 id="catalog-object-name"></h3>
+<div class="scroll"><table><thead><tr><th>ردیف</th><th>نام ستون</th><th>نوع داده</th><th>طول (بایت)</th><th>Precision</th><th>Scale</th><th>NULL</th><th>Identity</th><th>Computed</th></tr></thead><tbody id="catalog-columns"></tbody></table></div>
+<h3>کلیدهای اصلی و یکتا</h3><div id="catalog-keys"></div>
+<h3>کلیدهای خارجی رسمی</h3><div id="catalog-fks"></div>
+</div></div></section>
+<section id="relation-section" hidden>
+<h2>روابط جداول — <span id="relation-title"></span></h2>
+<p class="hint">پیشنهادها از فراداده استخراج می‌شوند و امتیاز آن‌ها احتمال صحت نیست. آزمون نمونه با انتخاب شما تا ۲۰۰ ردیف مبدأ را بررسی می‌کند؛ مقادیر کلیدها نمایش یا ذخیره نمی‌شوند. زمان و هزینه SQL تضمین‌شده نیست؛ در زمان بار زیاد آزمون نکنید. حتی نمونه موفق اثبات رابطه کل دیتابیس نیست.</p>
+<button id="relation-generate" type="button">شناسایی روابط پیشنهادی</button>
+<p id="relation-status" role="status"></p><p id="relation-summary" class="hint"></p><p id="relation-warning" class="warning"></p>
+<form id="relation-manual-form" class="accounts-grid">
+<label>جدول مبدأ (Schema.Table)<input id="relation-manual-from" maxlength="257" dir="ltr" required placeholder="sale.Fact_Invoice"></label>
+<label>ستون‌های مبدأ (۱ تا ۴، با ویرگول)<input id="relation-manual-source-cols" maxlength="520" dir="ltr" required placeholder="Creation_Date_ID"></label>
+<label>جدول مقصد (Schema.Table)<input id="relation-manual-to" maxlength="257" dir="ltr" required placeholder="sale.Dim_Date"></label>
+<label>ستون‌های مقصد (به همان ترتیب)<input id="relation-manual-target-cols" maxlength="520" dir="ltr" required placeholder="MiladiDateKey"></label>
+<div><button id="relation-manual-submit" type="submit">ثبت رابطه دستی</button></div>
+</form>
+<form id="relation-filter" class="accounts-grid">
+<label>نوع رابطه<select id="relation-origin"><option value="">همه</option><option value="declared">رسمی</option><option value="suggested">پیشنهادی</option><option value="manual">دستی</option></select></label>
+<label>تصمیم مدیر<select id="relation-decision"><option value="">همه</option><option value="pending">در انتظار بررسی</option><option value="approved">تأیید مدیر</option><option value="rejected">ردشده</option></select></label>
+<label>جست‌وجو<input id="relation-query" maxlength="257" dir="ltr" placeholder="Fact_Invoice"></label>
+<div><button id="relation-filter-submit" type="submit">جست‌وجو</button></div></form>
+<p id="relation-pagination" class="hint"></p><button id="relation-prev" type="button">صفحه قبل</button><button id="relation-next" type="button">صفحه بعد</button>
+<div class="scroll"><table><thead><tr><th>مبدأ</th><th>مقصد</th><th>نوع و امتیاز</th><th>شواهد</th><th>نتیجه آزمون نمونه</th><th>تصمیم مدیر</th><th>عملیات</th></tr></thead><tbody id="relation-rows"></tbody></table></div>
+<p class="hint">روابط هر نسخه مستقل‌اند؛ در نسخه جدید خودکار تأیید نمی‌شوند. گزارش‌های فعلی هنوز از این روابط استفاده نمی‌کنند.</p>
+</section>
+<section id="semantic-section" hidden>
+<h2>دانش معنایی — <span id="semantic-title"></span></h2>
+<p class="hint">عنوان فارسی یعنی نامی که کاربر گزارش می‌بیند؛ نقش یعنی کاربرد ستون یا جدول در گزارش. پیشنهادها از واژه‌نامه و فراداده‌اند، نه داده واقعی. قبل از تأیید، معنی را بررسی کنید. تعریف‌ها هنوز به SQL یا فرمول گزارش تبدیل نمی‌شوند.</p>
+<p id="semantic-status" role="status"></p><p id="semantic-summary" class="hint"></p><p id="semantic-warning" class="warning"></p>
+<button id="semantic-metrics" type="button" hidden>شاخص‌ها و قواعد همین جدول</button>
+<form id="semantic-form" hidden>
+<h3 id="semantic-edit-title"></h3>
+<div class="accounts-grid">
+<label>عنوان فارسی قابل فهم<input id="semantic-label" maxlength="150" placeholder="مثلاً شناسه مشتری" required></label>
+<label>کاربرد در گزارش (نقش)<select id="semantic-role" required aria-describedby="semantic-role-help"></select><span id="semantic-role-help" class="hint"></span></label>
+<label>نام‌های مترادف (حداکثر ۸، با ویرگول)<input id="semantic-aliases" maxlength="808"></label>
+<label id="semantic-unit-label">واحد (در صورت مشخص بودن)<input id="semantic-unit" maxlength="80" placeholder="ریال، عدد، کیلوگرم و …"></label>
+<label id="semantic-grain-label">دانه‌بندی (هر ردیف نشان‌دهنده چیست؟)<input id="semantic-grain" maxlength="300"></label>
+</div>
+<label>توضیح تجاری<textarea id="semantic-description" maxlength="1000" rows="3"></textarea></label>
+<p class="hint">رمز، اطلاعات شخصی یا داده محرمانه وارد نکنید. ذخیره هر ویرایش، تأیید قبلی را لغو می‌کند.</p>
+<button id="semantic-save" type="submit">ذخیره برای بررسی</button><button id="semantic-cancel" type="button">انصراف</button>
+</form>
+<div class="scroll"><table><thead><tr><th>نام فنی / نوع</th><th>عنوان فارسی پیشنهادی یا ثبت‌شده</th><th>کاربرد در گزارش</th><th>واحد / مفهوم ردیف</th><th>توضیح و دلیل</th><th>وضعیت بررسی</th><th>عملیات</th></tr></thead><tbody id="semantic-rows"></tbody></table></div>
+</section>
+<section id="metric-section" hidden>
+<h2>شاخص‌ها و قواعد کسب‌وکار — <span id="metric-title"></span></h2>
+<p class="hint">شاخص را با انتخاب ستون‌ها، نوع محاسبه و مقادیر معتبر تعریف کنید. پس از تأیید مدیر می‌توانید پیش‌نمایش زنده و فقط خواندنی همین شاخص را اجرا کنید.</p>
+<p id="metric-status" role="status"></p><p id="metric-table-status" class="hint"></p>
+<button id="metric-semantic" type="button">دانش معنایی همین جدول</button>
+<button id="metric-new" type="button">شاخص جدید</button>
+<form id="metric-form" hidden>
+<h3 id="metric-form-title"></h3>
+<div class="accounts-grid">
+<label>نام شاخص<input id="metric-label" maxlength="150" required placeholder="فروش خالص"></label>
+<label>نام‌های مترادف (اختیاری، جدا با ویرگول)<input id="metric-aliases" maxlength="808"></label>
+<label>نوع محاسبه<select id="metric-calculation">
+<option value="sum">جمع یک ستون</option><option value="signed_sum">جمع گروه مثبت منهای گروه منفی</option>
+<option value="count_rows">تعداد ردیف‌ها</option><option value="count_distinct">تعداد شناسه‌های متمایز</option>
+</select></label>
+<label id="metric-value-label">ستون مبلغ / مقدار یا شناسه<select id="metric-value"></select></label>
+</div>
+<div id="metric-sign-fields" hidden class="accounts-grid">
+<label>ستون تعیین جهت (مثلاً برگشت)<select id="metric-sign-column"></select></label>
+<label>کدهای افزایش (مثلاً 0)<input id="metric-positive" maxlength="2020" dir="ltr"></label>
+<label>کدهای کاهش (مثلاً 1)<input id="metric-negative" maxlength="2020" dir="ltr"></label>
+</div>
+<label id="metric-confirm-label" class="inline-check"><input id="metric-confirm" type="checkbox"><span id="metric-confirm-text"></span></label>
+<h4>شروط ورود ردیف به شاخص</h4>
+<p class="hint">حداکثر ۴ شرط؛ همه شرط‌ها همزمان برقرار باشند. برای هر ستون، مقادیر مجاز را جدا با ویرگول بنویسید (مثلاً 2,11). شرط خالی یعنی محدودیتی برای آن ستون وجود ندارد. رمز یا اطلاعات شخصی در مقادیر و توضیحات وارد نکنید.</p>
+<div class="accounts-grid"><label>ستون شرط 1<select id="metric-condition-1"></select></label><label>مقادیر مجاز (برابر یکی از این مقادیر)<input id="metric-values-1" maxlength="2020"></label></div>
+<div class="accounts-grid"><label>ستون شرط 2<select id="metric-condition-2"></select></label><label>مقادیر مجاز (برابر یکی از این مقادیر)<input id="metric-values-2" maxlength="2020"></label></div>
+<div class="accounts-grid"><label>ستون شرط 3<select id="metric-condition-3"></select></label><label>مقادیر مجاز (برابر یکی از این مقادیر)<input id="metric-values-3" maxlength="2020"></label></div>
+<div class="accounts-grid"><label>ستون شرط 4<select id="metric-condition-4"></select></label><label>مقادیر مجاز (برابر یکی از این مقادیر)<input id="metric-values-4" maxlength="2020"></label></div>
+<label>توضیح تعریف شاخص<textarea id="metric-description" maxlength="1000" rows="3" placeholder="معنی کدها، علامت برگشت و محدودیت واحد را توضیح دهید."></textarea></label>
+<button id="metric-save" type="submit">ذخیره برای بررسی</button><button id="metric-cancel" type="button">انصراف</button>
+</form>
+<div id="metric-rows"></div>
+</section>
+</main><script type="module" src="/ui-assets/js/sources.js?v=20261224-preview1"></script></body></html>
