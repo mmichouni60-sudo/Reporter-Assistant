@@ -2,7 +2,8 @@
 
 Metadata-only generation. An explicit validation action reads at most 200 child
 rows into a SQL statement and returns aggregate counts (never key values).
-No relation is automatically approved or used by the report engine.
+No relation is automatically approved. Live previews separately check the
+reviewed relation and its cardinality before publishing a result.
 """
 from collections import defaultdict
 from contextlib import closing

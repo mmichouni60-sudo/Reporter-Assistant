@@ -37,9 +37,20 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
         else if(url.endsWith('/objects/1/semantics/1')){const b=JSON.parse(options.body);assert.equal(b.expected_revision,1);semantic={...semantic,...b,origin:'manual',decision:'pending',revision:2};data=semantic}
         else if(url.endsWith('/objects/1/semantics'))data={snapshot,current:true,name:'sale.Invoice',kind:'table',counts:semantic?{[semantic.decision]:1}:{},table:null,columns:[{ordinal:1,name:'Amount',type:'sys.decimal',semantic}]};
         else if(url.endsWith('/objects/1/metrics/m1/preview')){
-            const body=JSON.parse(options.body);assert.deepEqual(body,{expected_revision:2,expected_context:'review-token',group_column:3,group_revision:4});
-            data={label:'فروش خالص',unit:'ریال',source_name:'DWH',table:'sale.Invoice',catalog_version:1,group_label:'وضعیت',calculation:'signed_sum',
-                executed_at:1760000000,local_tls_test:false,rows:[{group:'2',value:'1234567890123456789.1200',matched_rows:'42',non_null_rows:'40'}]};
+            const body=JSON.parse(options.body);
+            if(body.related_group){
+                assert.deepEqual(body,{expected_revision:2,expected_context:'review-token',group_column:null,group_revision:null,
+                    related_group:{relation_id:'r1',column:2,expected_context:'dimension-token'}});
+                data={label:'فروش خالص',unit:'ریال',source_name:'DWH',table:'sale.Invoice',catalog_version:1,group_label:'گروه کالا',calculation:'signed_sum',
+                    related_table:'sale.Product',related_pairs:[{source:'Product_ID',target:'ID'}],executed_at:1760000000,local_tls_test:false,
+                    rows:[{group:null,value:'10',matched_rows:'1',non_null_rows:'1',relation_status:'unmatched'},
+                          {group:null,value:'20',matched_rows:'1',non_null_rows:'1',relation_status:'matched'},
+                          {group:'ابزار',value:'30',matched_rows:'1',non_null_rows:'1',relation_status:'matched'}]};
+            }else{
+                assert.deepEqual(body,{expected_revision:2,expected_context:'review-token',group_column:3,group_revision:4});
+                data={label:'فروش خالص',unit:'ریال',source_name:'DWH',table:'sale.Invoice',catalog_version:1,group_label:'وضعیت',calculation:'signed_sum',
+                    executed_at:1760000000,local_tls_test:false,rows:[{group:'2',value:'1234567890123456789.1200',matched_rows:'42',non_null_rows:'40'}]};
+            }
         }
         else if(url.endsWith('/objects/1/metrics/m1/decision')){
             const body=JSON.parse(options.body);assert.equal(body.decision,'approved');assert.equal(body.expected_context,'review-token');
@@ -59,6 +70,8 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
                 columns:[{ordinal:1,name:'Amount',can_sum:true,can_distinct:true,can_filter:true,can_sign:true,semantic},
                     {ordinal:2,name:'Is_Return',can_sum:false,can_distinct:false,can_filter:true,can_sign:true,semantic:{label:'برگشت',decision:'approved'}},
                     {ordinal:3,name:'Status',can_sum:true,can_distinct:true,can_filter:true,can_sign:true,can_group:true,semantic:{label:'وضعیت',decision:'approved',role:'status',revision:4}}],
+                related_groups:[{relation_id:'r1',column:2,expected_context:'dimension-token',title:'گروه کالا',
+                    table:'sale.Product',column_name:'Group_Name',pairs:[{source:'Product_ID',target:'ID'}]}],
                 metrics:metric?[metric]:[]};
         }
         else if(url.includes('/objects?'))data={snapshot,total:1,offset:0,limit:50,objects:[{object_no:1,schema_name:'sale',object_name:'Invoice',kind:'table',column_count:1,key_count:0,fk_count:0}]};
@@ -150,6 +163,15 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
     assert.equal(table.children[1].children[0].children[1].textContent,'۱٬۲۳۴٬۵۶۷٬۸۹۰٬۱۲۳٬۴۵۶٬۷۸۹٫۱۲۰۰');
     await group.fire('change');
     assert.equal(result.children.length,0);
+    assert.equal(group.children[2].value,'r1:2');
+    assert.match(group.children[2].textContent,/Product_ID → ID/);
+    group.value='r1:2';await preview.children[3].fire('click');
+    assert.match(result.children[1].textContent,/sale.Product/);
+    const relRows=result.children[3].children[0].children[1].children;
+    assert.equal(relRows[0].children[0].textContent,'بدون تطبیق در جدول مقصد');
+    assert.equal(relRows[1].children[0].textContent,'مقدار دسته‌بندی تهی در مقصد');
+    assert.equal(relRows[2].children[0].textContent,'ابزار');
+    assert.match(result.children.at(-1).textContent,/حذف نشده‌اند/);
     await elements['metric-semantic'].fire('click');
     assert.equal(elements['metric-section'].hidden,true);
     assert.equal(elements['semantic-section'].hidden,false);

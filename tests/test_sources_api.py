@@ -233,3 +233,24 @@ class SourceApiTests(TestCase):
         events=audit_store().list()["events"]
         self.assertTrue(any(e["action"]=="metric_preview" and e["target_id"]=="c"*32 and e["outcome"]=="success" for e in events))
         self.assertNotIn("98765432123456789",str(events))
+
+    def test_related_metric_preview_contract(self):
+        from app.data_sources import SourceConflict
+        self.login()
+        path="/api/data-sources/"+"a"*32+"/catalog/"+"b"*32+"/objects/1/metrics/"+"c"*32+"/preview"
+        body={"expected_revision":2,"expected_context":"d"*64,
+              "related_group":{"relation_id":"e"*32,"column":3,"expected_context":"f"*64}}
+        with patch("app.source_api.SourcePreview.run",return_value={"rows":[{"group":"ابزار","relation_status":"matched","value":"123"}]}) as run:
+            bad=body|{"group_column":1,"group_revision":1}
+            self.assertEqual(self.client.post(path,json=bad,headers=HEADERS).status_code,422)
+            self.assertEqual(self.client.post(path,json=body|{"related_group":body["related_group"]|{"sql":"SELECT 1"}},headers=HEADERS).status_code,422)
+            run.assert_not_called()
+            res=self.client.post(path,json=body,headers=HEADERS)
+            self.assertEqual(res.status_code,200,res.text)
+            self.assertEqual(run.call_args.args[-1].related_group.column,3)
+            self.assertEqual(run.call_args.args[-1].related_group.relation_id,"e"*32)
+            run.side_effect=SourceConflict("رابطه تأییدشده دیگر معتبر نیست.")
+            res=self.client.post(path,json=body,headers=HEADERS)
+            self.assertEqual(res.status_code,409,res.text)
+        self.login("viewer")
+        self.assertEqual(self.client.post(path,json=body,headers=HEADERS).status_code,403)

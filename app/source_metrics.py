@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, String
 
 from app.data_sources import SourceConflict, SourceNotFound
 from app.source_catalog import _json
-from app.source_relationships import Decision
+from app.source_relationships import Decision, compatible
 from app.source_semantics import SemanticStore
 
 MAX_METRICS = 200
@@ -106,6 +106,56 @@ def can_group(c, semantic):
                 and not c.get("computed")
                 and (typ in INT_RANGES or
                      (typ in TEXT_TYPES and 0 < c.get("max_length_bytes",0) <= 512)))
+
+
+
+MAX_RELATED_GROUPS = 200
+JOIN_KEY_TYPES = (set(INT_RANGES)-{"bit"}) | {"decimal","numeric"}
+
+
+def related_pairs(src,dst,pairs):
+    """Only direct, exact numeric keys; no implicit lossy/collated key matching."""
+    if src["kind"]!="table" or dst["kind"]!="table" or not 1<=len(pairs)<=4:
+        return False
+    sc={c["name"]:c for c in src["columns"]}
+    tc={c["name"]:c for c in dst["columns"]}
+    if len({p["source"] for p in pairs})!=len(pairs) or len({p["target"] for p in pairs})!=len(pairs):
+        return False
+    for p in pairs:
+        a,b=sc.get(p["source"]),tc.get(p["target"])
+        if not a or not b or a.get("computed") or b.get("computed") or _type(a) not in JOIN_KEY_TYPES or _type(b) not in JOIN_KEY_TYPES or not compatible(a,b):
+            return False
+    return True
+
+
+def _approved_relations_exist(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_relationships'").fetchone() is not None
+
+
+def _related_options(db, snapshot_id, object_no, src, rel, semantic):
+    """Return checked relation and grouping options, using only local reviewed records."""
+    if (rel["from_object"]!=object_no or rel["to_object"]==object_no or rel["decision"]!="approved"
+            or json.loads(rel["validation_json"] or "{}").get("status")!="sample_passed"):
+        return
+    dst=semantic._object(db,snapshot_id,rel["to_object"])
+    pairs=json.loads(rel["pairs_json"])
+    if not related_pairs(src,dst,pairs):
+        return
+    sem={r["column_ordinal"]:semantic._public(r) for r in db.execute(
+        "SELECT * FROM source_semantics WHERE snapshot_id=? AND object_no=?", (snapshot_id,rel["to_object"]))}
+    table=sem.get(0)
+    if not table or table["decision"]!="approved" or table["role"] not in {"dimension","lookup"} or not table.get("grain","").strip():
+        return
+    for c in dst["columns"]:
+        group=sem.get(c["ordinal"])
+        if not can_group(c,group) or c["name"] in {p["target"] for p in pairs}:
+            continue
+        token=_context_hash({"snapshot":snapshot_id,"relation":rel["id"],"revision":rel["revision"],
+                             "table":[table["id"],table["revision"]],
+                             "group":[group["id"],group["revision"]]})
+        yield {"relation_id":rel["id"],"column":c["ordinal"],"expected_context":token,
+               "title":group["label"],"table":dst["schema"]+"."+dst["name"],
+               "column_name":c["name"],"pairs":pairs},dst,c
 
 
 def _column(columns,ordinal):
@@ -278,6 +328,29 @@ class MetricStore:
             "usable":bool(ready and row["decision"]=="approved" and not stale),
             "unit":unit,"preview":_preview(obj,p,sem)}
 
+    def _related(self,db,snapshot_id,object_no,obj):
+        if not _approved_relations_exist(db):
+            return [],False
+        options=[]
+        for rel in db.execute("""SELECT * FROM source_relationships
+                WHERE snapshot_id=? AND from_object=? AND decision='approved'
+                ORDER BY to_object,id""",(snapshot_id,object_no)):
+            for public,_,_ in _related_options(db,snapshot_id,object_no,obj,rel,self.semantic):
+                if len(options)>=MAX_RELATED_GROUPS:
+                    return options,True
+                options.append(public)
+        return options,False
+
+    def resolve_related(self,db,snapshot_id,object_no,obj,spec):
+        if _approved_relations_exist(db):
+            rel=db.execute("""SELECT * FROM source_relationships WHERE snapshot_id=? AND id=?
+                AND from_object=? AND decision='approved'""",(snapshot_id,spec.relation_id,object_no)).fetchone()
+            if rel:
+                for public,dst,c in _related_options(db,snapshot_id,object_no,obj,rel,self.semantic):
+                    if public["column"]==spec.column and public["expected_context"]==spec.expected_context:
+                        return public,dst,c
+        raise SourceConflict("رابطه یا دانش معنایی جدول مقصد دیگر معتبر نیست؛ کاتالوگ و تأییدها را بررسی کنید.")
+
     def list(self,sid,snapshot_id,object_no):
         with closing(self._connect()) as db,db:
             db.execute("BEGIN")
@@ -285,8 +358,9 @@ class MetricStore:
             rows=db.execute("SELECT * FROM source_metrics WHERE snapshot_id=? AND object_no=? ORDER BY label_key",
                             (snapshot_id,object_no))
             metrics=[self._public(r,current,obj,sem) for r in rows]
+            related,clipped=self._related(db,snapshot_id,object_no,obj) if current else ([],False)
             return {"snapshot":snap,"current":current,"object_no":object_no,"name":obj["schema"]+"."+obj["name"],"kind":obj["kind"],
-                    "table":sem.get(0),"columns":[{"ordinal":c["ordinal"],"name":c["name"],"type":c["type_schema"]+"."+c["type"],
+                    "table":sem.get(0),"related_groups":related,"related_groups_truncated":clipped,"columns":[{"ordinal":c["ordinal"],"name":c["name"],"type":c["type_schema"]+"."+c["type"],
                     "can_sum":_type(c) in EXACT_NUMERIC,"can_distinct":_type(c) in DISTINCT_TYPES and (_type(c) not in TEXT_TYPES or c["max_length_bytes"]>0),
                     "can_filter":_type(c) in FILTER_TYPES and (_type(c) not in TEXT_TYPES or c["max_length_bytes"]>0),
                     "can_sign":_type(c) in set(INT_RANGES)|{"decimal","numeric"},

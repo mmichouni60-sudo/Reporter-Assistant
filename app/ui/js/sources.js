@@ -433,31 +433,43 @@ function exactNumber(value){
 function previewPanel(metric,data){
     const panel=node('div');panel.className='metric-preview';
     panel.append(node('h4','پیش‌نمایش زنده گزارش'));
-    const hint=node('p','کل ردیف‌های مشمول شاخص، بدون محدودیت تاریخ. فقط همین جدول؛ تازگی و کامل بودن داده‌ها تأیید نشده است.');hint.className='hint';panel.append(hint);
+    const hint=node('p','کل ردیف‌های مشمول شاخص، بدون محدودیت تاریخ؛ تفکیک از همین جدول یا یک جدول بُعد مرتبط و تأییدشده. تازگی و کامل بودن داده‌ها تأیید نشده است.');hint.className='hint';panel.append(hint);
     const label=node('label','تفکیک گزارش'),group=node('select');
     // Only server-approved low-cardinality roles are offered. The server independently rechecks.
     const all=node('option','بدون تفکیک (جمع کل / تعداد کل)');all.value='';group.append(all);
     const groups=data.columns.filter(c=>c.can_group);
     for(const c of groups){const opt=node('option',c.semantic.label+' ('+c.name+')');opt.value=String(c.ordinal);group.append(opt)}
+    const related=data.related_groups||[];
+    for(const r of related){
+        const path=r.pairs.map(p=>p.source+' → '+p.target).join('، ');
+        const opt=node('option','جدول مرتبط: '+r.title+' — '+r.table+'.'+r.column_name+' | '+path);
+        opt.value=r.relation_id+':'+r.column;group.append(opt);
+    }
     label.append(group);panel.append(label);
+    const relationHint=node('p',related.length?'در تفکیک مرتبط، کلیدهای تکراریِ مؤثر موجب توقف و کلیدهای بدون تطبیق جداگانه نمایش داده می‌شوند.':'برای تفکیک مرتبط، رابطه مستقیم با آزمون و تأیید مدیر، نقش و دانه‌بندی جدول بُعد/مرجع و دانش معنایی ستون دسته‌بندی مقصد را تأیید کنید.');
+    relationHint.className='hint';
+    if(data.related_groups_truncated)relationHint.textContent+=' فهرست به ۲۰۰ گزینه محدود است.';
     const button=node('button','اجرای آزمایشی گزارش');button.type='button';
     const available=keyReady&&catalogSource.last_test_status==='connected'&&(!catalogSource.trust_server_certificate||allowTls);
     button.disabled=!available;
     const message=node('p');message.setAttribute?.('role','status');
     if(!available)message.textContent='ابتدا اتصال منبع و تنظیم گواهی را بررسی کنید.';
     const output=node('div');output.className='metric-preview-result';
-    panel.append(button,message,output);
+    panel.append(button,message,output,relationHint);
     group.addEventListener('change',()=>{output.replaceChildren();if(available)message.textContent=''});
     button.addEventListener('click',()=>run(async()=>{
         output.replaceChildren();button.disabled=true;group.disabled=true;
         const selected=groups.find(c=>String(c.ordinal)===group.value);
+        const linked=related.find(r=>r.relation_id+':'+r.column===group.value);
         try{
             const body={expected_revision:metric.revision,expected_context:metric.review_context,
                 group_column:selected?.ordinal??null,group_revision:selected?.semantic.revision??null};
+            if(linked)body.related_group={relation_id:linked.relation_id,column:linked.column,expected_context:linked.expected_context};
             const result=await accountRequest(metricsBase()+'/'+encodeURIComponent(metric.id)+'/preview',{method:'POST',body});
             output.append(node('h4',result.label+' | '+(result.group_label?'به تفکیک '+result.group_label:'کل ردیف‌های مشمول')));
-            const stamp=node('p',result.source_name+' | '+result.table+' | نسخه '+result.catalog_version+' | '+date.format(new Date(result.executed_at*1000)));
+            const stamp=node('p',result.source_name+' | '+result.table+(result.related_table?' ← '+result.related_table:'')+' | نسخه '+result.catalog_version+' | '+date.format(new Date(result.executed_at*1000)));
             stamp.className='hint';output.append(stamp);
+            if(result.related_pairs?.length){const link=node('p','رابطه: '+result.related_pairs.map(p=>p.source+' → '+p.target).join('، '));link.className='hint';output.append(link);}
             if(result.local_tls_test){const warning=node('p','اتصال آزمایشی محلی بدون اعتبارسنجی گواهی؛ مناسب بهره‌برداری نیست.');warning.className='warning';output.append(warning)}
             const scroll=node('div');scroll.className='scroll';const table=node('table'),head=node('thead'),hr=node('tr'),tbody=node('tbody');
             const hasValue=result.calculation!=='count_rows';
@@ -467,13 +479,18 @@ function previewPanel(metric,data){
             head.append(hr);
             for(const r of result.rows){
                 const tr=node('tr');
-                tr.append(node('td',result.group_label?(r.group===null?'بدون مقدار':r.group):'کل'));
+                tr.append(node('td',r.relation_status==='unmatched'?'بدون تطبیق در جدول مقصد':result.group_label?(r.group===null?(result.related_table?'مقدار دسته‌بندی تهی در مقصد':'بدون مقدار'):r.group):'کل'));
                 for(const v of [r.value,r.matched_rows,...(hasValue?[r.non_null_rows]:[])]){const td=node('td',exactNumber(v));td.className='numeric';tr.append(td)}
                 tbody.append(tr);
             }
             table.append(head,tbody);scroll.append(table);output.append(scroll);
             if(!result.rows.length)output.append(node('p','هیچ ردیف مشمولی یافت نشد.'));
             output.append(node('p','— در ستون شاخص به معنی نبود مقدار قابل جمع است، نه صفر؛ شمارش ردیف‌ها به معنی تعداد فاکتور نیست مگر دانه‌بندی همین باشد.'));
+            if(result.related_table){
+                const missing=result.rows.find(r=>r.relation_status==='unmatched');
+                output.append(node('p',missing?'تعداد ردیف‌های بدون تطبیق در مقصد: '+exactNumber(missing.matched_rows)+'؛ این ردیف‌ها از گزارش حذف نشده‌اند.':'همه ردیف‌های مشمول دارای تطبیق در مقصد هستند؛ برای این گزارش کلید تکراری مؤثر مشاهده نشد.'));
+            }
+            if(result.group_label&&result.calculation==='count_distinct')output.append(node('p','شمارش متمایز در هر گروه مستقل است؛ جمع شمارش گروه‌ها ممکن است از شمارش متمایز کل بیشتر باشد.'));
             return 'نتیجه مستقیماً از منبع داده خوانده شد.';
         }finally{button.disabled=!available;group.disabled=false}
     },message));
