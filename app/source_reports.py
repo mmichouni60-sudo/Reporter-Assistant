@@ -6,17 +6,20 @@ dimension can be grouped without ever multiplying source rows.
 """
 from contextlib import closing
 from decimal import Decimal
+from datetime import date, timedelta
+import re
 import json
 import threading
 import time
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator, field_validator
 
 from app.data_sources import SourceConflict, SourceUnavailable, open_sqlserver
 from app.source_metrics import MetricStore, MetricEdit, _definition, _type, INT_RANGES, TEXT_TYPES, Ordinal, can_group, related_pairs
 from app.source_relationships import _quote, _table
 
 MAX_GROUPS = 100
+MAX_CALENDAR_DAYS = 3660
 QUERY_TIMEOUT = 15
 _PREVIEW_LOCK = threading.Lock()
 class PreviewUnavailable(SourceUnavailable):
@@ -34,6 +37,29 @@ class RelatedGroup(BaseModel):
     expected_context: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class CalendarRange(RelatedGroup):
+    start: str = Field(max_length=10)
+    end: str = Field(max_length=10)
+
+    @field_validator("start","end",mode="before")
+    @classmethod
+    def normalize_day(cls,v):
+        if not isinstance(v,str):
+            raise ValueError("Enter date as YYYY/MM/DD")
+        v=v.strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩","01234567890123456789"))
+        if re.fullmatch(r"[0-9]{8}",v):
+            v=v[:4]+"/"+v[4:6]+"/"+v[6:]
+        if not re.fullmatch(r"[0-9]{4}[/\-][0-9]{2}[/\-][0-9]{2}",v):
+            raise ValueError("Enter date as YYYY/MM/DD")
+        return v.replace("-","/")
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.start>self.end:
+            raise ValueError("Start date must not exceed end date")
+        return self
+
+
 class PreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: StrictInt = Field(ge=1, le=2**31-1)
@@ -42,6 +68,7 @@ class PreviewRequest(BaseModel):
     group_revision: StrictInt | None = Field(default=None, ge=1, le=2**31-1)
 
     related_group: RelatedGroup | None = None
+    date_range: CalendarRange | None = None
 
     @model_validator(mode="after")
     def group_revision_required(self):
@@ -69,7 +96,7 @@ def _parameter(c, value):
     raise SourceConflict("نوع شرط برای اجرا پشتیبانی نمی‌شود.")
 
 
-def _dimension_join(src,dst,pairs,c):
+def _dimension_join(src,dst,pairs,c,*,alias="d",day_encoding=None):
     """Each non-null destination key becomes at most one row, even without a UNIQUE constraint.
 
     A count per key reveals when a relevant fact row matches multiple destination rows.
@@ -80,20 +107,126 @@ def _dimension_join(src,dst,pairs,c):
         raise SourceConflict("رابطه برای اجرای گزارش پشتیبانی نمی‌شود.")
     keys=[f"t.{_quote(pair['target'])}" for pair in pairs]
     group_col="t."+_quote(c["name"])
-    if _type(c)=="bit":
+    if day_encoding=="gregorian_date":
+        group_col=f"CAST({group_col} AS date)"
+    elif _type(c)=="bit":
         group_col=f"CAST({group_col} AS tinyint)"
     selected=", ".join(f"{key} AS [k{i}]" for i,key in enumerate(keys))
-    match=" AND ".join(f"f.{_quote(pair['source'])}=d.[k{i}]" for i,pair in enumerate(pairs))
+    match=" AND ".join(f"f.{_quote(pair['source'])}={alias}.[k{i}]" for i,pair in enumerate(pairs))
     nonnull=" AND ".join(f"{key} IS NOT NULL" for key in keys)
     joined=(f" LEFT JOIN (SELECT {selected}, MIN({group_col}) AS [group_value], "
             f"COUNT_BIG(*) AS [key_count] FROM {_table(dst)} AS t WHERE {nonnull}"
-            f" GROUP BY {', '.join(keys)}) AS d ON {match}")
+            f" GROUP BY {', '.join(keys)}) AS {alias} ON {match}")
     # Separate missing relation from a matched row whose grouping value is itself NULL.
-    state="CASE WHEN d.[key_count] IS NULL THEN 0 WHEN d.[key_count]>1 THEN 2 ELSE 1 END"
+    state=f"CASE WHEN {alias}.[key_count] IS NULL THEN 0 WHEN {alias}.[key_count]>1 THEN 2 ELSE 1 END"
     return joined,state
 
 
-def compile_preview(obj, definition, group=None, *, dimension=None):
+def _day_parts(value,encoding):
+    """Date encodings are explicit; Jalali leap-day existence is calendar-authoritative."""
+    try:
+        if not re.fullmatch(r"[0-9]{4}/[0-9]{2}/[0-9]{2}",value):
+            raise ValueError()
+        y,m,d=map(int,value.split("/"))
+        if encoding=="jalali_yyyymmdd":
+            if not (1<=y<=9999 and 1<=m<=12 and 1<=d<=(31 if m<=6 else 30)):
+                raise ValueError()
+        else:
+            date(y,m,d)
+        return y,m,d
+    except (TypeError,ValueError):
+        raise SourceConflict("تاریخ خارج از قالب یا محدوده تقویم انتخابی است.") from None
+
+
+def _bounds(spec,encoding):
+    for value in (spec.start,spec.end):
+        _day_parts(value,encoding)
+    if spec.start>spec.end:
+        raise SourceConflict("ترتیب بازه تاریخ معتبر نیست.")
+    # Cheap pre-limit before touching SQL; the exact length is checked from calendar rows.
+    if int(spec.end[:4])-int(spec.start[:4])>10:
+        raise SourceConflict("بازه پیش‌نمایش حداکثر ۳۶۶۰ روز است.")
+    return [v.replace("/","-") if encoding=="gregorian_date" else v.replace("/","") for v in (spec.start,spec.end)]
+
+
+def _day_token(encoding):
+    return "CONVERT(date, ?, 23)" if encoding=="gregorian_date" else "CAST(? AS bigint)"
+
+
+def _valid_day_sql(value,encoding):
+    if encoding=="gregorian_date":
+        return f"{value} IS NOT NULL"
+    if encoding=="gregorian_yyyymmdd":
+        return f"({value} BETWEEN 10101 AND 99991231 AND TRY_CONVERT(date,RIGHT('00000000'+CONVERT(varchar(20),{value}),8),112) IS NOT NULL)"
+    month=f"(({value}/100)%100)"
+    day=f"({value}%100)"
+    return (f"({value} BETWEEN 10101 AND 99991230 AND {month} BETWEEN 1 AND 12"
+            f" AND {day} BETWEEN 1 AND CASE WHEN {month}<=6 THEN 31 ELSE 30 END)")
+
+
+def _calendar_state(obj,calendar,spec):
+    public,dst,c=calendar
+    encoding=public["encoding"]
+    bounds=_bounds(spec,encoding)
+    joined,_=_dimension_join(obj,dst,public["pairs"],c,alias="cal",day_encoding=encoding)
+    token=_day_token(encoding)
+    joined+=f" CROSS JOIN (SELECT {token} AS [start_day], {token} AS [end_day]) AS bounds"
+    v="cal.[group_value]"
+    # All rows passing the business rules are checked, including outside the selected
+    # period: missing/ambiguous dates cannot be silently discarded by a date filter.
+    state=(f"CASE WHEN cal.[key_count] IS NULL OR cal.[key_count]>1 OR {v} IS NULL"
+           f" OR NOT ({_valid_day_sql(v,encoding)}) THEN 2"
+           f" WHEN {v} BETWEEN bounds.[start_day] AND bounds.[end_day] THEN 1 ELSE 0 END")
+    return joined,state,bounds
+
+
+def _calendar_day(value,encoding):
+    if encoding=="gregorian_date":
+        if not isinstance(value,date):
+            raise PreviewUnavailable("نوع روز تقویم خارج از انتظار است.")
+        result=f"{value.year:04d}/{value.month:02d}/{value.day:02d}"
+    else:
+        if type(value) is not int or not 0<value<=99991231:
+            raise PreviewUnavailable("نوع کلید روز تقویم خارج از انتظار است.")
+        key=f"{value:08d}"
+        result=key[:4]+"/"+key[4:6]+"/"+key[6:]
+    return _day_parts(result,encoding)
+
+
+def _following_day(a,b,encoding):
+    if encoding!="jalali_yyyymmdd":
+        return date(*b)-date(*a)==timedelta(days=1)
+    y,m,d=a
+    # For Esfand, the reviewed calendar supplies leap-day existence.
+    if d<(31 if m<=6 else 30) and b==(y,m,d+1):
+        return True
+    if m<12 and d==(31 if m<=6 else 30):
+        return b==(y,m+1,1)
+    return m==12 and d in (29,30) and b==(y+1,1,1)
+
+
+def _verify_calendar_range(cursor,calendar,spec):
+    public,dst,c=calendar
+    encoding=public["encoding"]
+    bounds=_bounds(spec,encoding)
+    value="t."+_quote(c["name"])
+    if encoding=="gregorian_date":
+        value=f"CAST({value} AS date)"
+    token=_day_token(encoding)
+    sql=(f"SELECT TOP ({MAX_CALENDAR_DAYS+1}) {value} FROM {_table(dst)} AS t "
+         f"WHERE {value} BETWEEN {token} AND {token} ORDER BY {value} OPTION (MAXDOP 1)")
+    rows=cursor.execute(sql,*bounds).fetchmany(MAX_CALENDAR_DAYS+1)
+    if len(rows)>MAX_CALENDAR_DAYS:
+        raise SourceConflict("بازه پیش‌نمایش حداکثر ۳۶۶۰ روز است.")
+    days=[_calendar_day(r[0],encoding) for r in rows]
+    if not days or days[0]!=_day_parts(spec.start,encoding) or days[-1]!=_day_parts(spec.end,encoding):
+        raise SourceConflict("ابتدا یا انتهای بازه در تقویم تأییدشده موجود نیست.")
+    if any(not _following_day(a,b,encoding) for a,b in zip(days,days[1:])):
+        raise SourceConflict("تقویم در بازه انتخابی روز تکراری یا فاصله دارد؛ گزارش اجرا نشد.")
+    return len(days)
+
+
+def compile_preview(obj, definition, group=None, *, dimension=None, calendar=None, date_range=None):
     """Return one SELECT and parameter list; called only after approval checks."""
     # Validate canonical types again before compilation, including old stored definitions.
     p = _definition(MetricEdit(**definition, expected_revision=0), obj)
@@ -139,6 +272,10 @@ def compile_preview(obj, definition, group=None, *, dimension=None):
             positive = membership(sign["column"], sign["positive"])
             amount = f"CASE WHEN {positive} THEN {amount} ELSE -{amount} END"
         aggregate = f"SUM({amount})"
+    calendar_join,period_state="",None
+    if calendar is not None:
+        calendar_join,period_state,bounds=_calendar_state(obj,calendar,date_range)
+        params.extend(bounds)  # textual SELECT parameters precede JOIN, then WHERE
     conditions = [membership(x["column"], x["values"]) for x in p["conditions"]]
     if p["sign"]:
         sign = p["sign"]
@@ -152,17 +289,25 @@ def compile_preview(obj, definition, group=None, *, dimension=None):
         pub,dst,c=dimension
         joined,state=_dimension_join(obj,dst,pub["pairs"],c)
         grouping="d.[group_value]"
+    if period_state:
+        joined+=calendar_join
+        conditions.append("("+period_state+")<>0")
     selected = ([grouping + " AS [group_value]"] if grouping else []) + [
         aggregate + " AS [metric_value]", count + " AS [matched_rows]",
         (f"COUNT_BIG({value})" if value is not None else count) + " AS [non_null_rows]"]
     if state:
         selected.append(state + " AS [relationship_state]")
+    if period_state:
+        selected.append(period_state + " AS [period_state]")
     sql = "SELECT " + (f"TOP ({MAX_GROUPS+1}) " if grouping else "") + ", ".join(selected)
     sql += " FROM " + _table(obj) + " AS f" + joined
     if conditions:
         sql += " WHERE " + " AND ".join(conditions)
+    group_keys=[key for key in (grouping,state,period_state) if key]
+    if group_keys:
+        sql += " GROUP BY "+", ".join(group_keys)
     if grouping:
-        sql += f" GROUP BY {grouping}" + (f", {state}" if state else "") + f" ORDER BY {grouping}" + (", [relationship_state]" if state else "")
+        sql += f" ORDER BY {grouping}" + (", [relationship_state]" if state else "") + (", [period_state]" if period_state else "")
     sql += " OPTION (MAXDOP 1)"
     return sql, params
 
@@ -230,23 +375,28 @@ class SourcePreview:
             if spec.related_group is not None:
                 dimension=self.metrics.resolve_related(db,snap_id,object_no,obj,spec.related_group)
                 group_label=dimension[0]["title"]
+            calendar=None
+            if spec.date_range is not None:
+                calendar=self.metrics.resolve_calendar(db,snap_id,object_no,obj,spec.date_range)
+                _bounds(spec.date_range,calendar[0]["encoding"])
             source = self.sources._row(db, sid)
             if source["last_test_status"] != "connected":
                 raise SourceConflict("ابتدا آزمون اتصال همین نسخه منبع را با موفقیت انجام دهید.")
             # Definitions come from the SQLite record, not from the request.
-            return snap, obj, m, json.loads(row["payload_json"]), group_label, dimension
+            return snap, obj, m, json.loads(row["payload_json"]), group_label, dimension, calendar
 
     def run(self, sid, snap_id, object_no, metric_id, spec, *, allow_untrusted=False):
         if not _PREVIEW_LOCK.acquire(blocking=False):
             raise SourceConflict("یک پیش‌نمایش دیگر در حال اجراست؛ پس از اتمام دوباره تلاش کنید.")
         try:
-            snap, obj, metric, p, group_label, dimension = self._checked(sid, snap_id, object_no, metric_id, spec)
+            snap, obj, metric, p, group_label, dimension, calendar = self._checked(sid, snap_id, object_no, metric_id, spec)
             source, password = self.sources.connection_profile(sid, allow_untrusted=allow_untrusted, require_test=True)
             if source["revision"] != snap["source_revision"]:
                 raise SourceConflict("منبع در حین آماده‌سازی تغییر کرد؛ دوباره بررسی کنید.")
-            sql, params = compile_preview(obj, p, spec.group_column, dimension=dimension)
+            sql, params = compile_preview(obj, p, spec.group_column, dimension=dimension,calendar=calendar,date_range=spec.date_range)
             grouped = spec.group_column is not None or dimension is not None
-            limit = MAX_GROUPS if grouped else 1
+            limit = MAX_GROUPS if grouped else (2 if calendar is not None else 1)
+            calendar_days=None
             # Recheck just before the live operation (and discard results if changed during it).
             self._checked(sid, snap_id, object_no, metric_id, spec)
             try:
@@ -256,6 +406,9 @@ class SourcePreview:
                         _verify_metadata(cursor, obj)
                         if dimension is not None:
                             _verify_metadata(cursor, dimension[1])
+                        if calendar is not None:
+                            _verify_metadata(cursor,calendar[1])
+                            calendar_days=_verify_calendar_range(cursor,calendar,spec.date_range)
                         raw = cursor.execute(sql, *params).fetchmany(limit+1)
             except SourceConflict:
                 raise
@@ -265,6 +418,15 @@ class SourcePreview:
             self._checked(sid, snap_id, object_no, metric_id, spec)
             if len(raw) > limit:
                 raise SourceConflict("تعداد گروه‌ها بیش از ۱۰۰ است؛ پیش‌نمایش ناقص نمایش داده نمی‌شود.")
+            if calendar is not None:
+                width=(4 if grouped else 3)+(1 if dimension is not None else 0)+1
+                if any(len(r)!=width or type(r[-1]) is not int or r[-1] not in (1,2) for r in raw):
+                    raise PreviewUnavailable("وضعیت تاریخ گزارش خارج از انتظار است.")
+                if any(r[-1]==2 for r in raw):
+                    raise SourceConflict("تاریخ بعضی ردیف‌های مشمول نامعتبر، بدون تطبیق یا چندتطبیقی است؛ گزارش بدون حذف پنهانی ردیف متوقف شد.")
+                raw=[tuple(r[:-1]) for r in raw]
+                if not grouped and not raw:
+                    raw=[(0 if metric["calculation"] in {"count_rows","count_distinct"} else None,0,0)]
             if not grouped and len(raw) != 1:
                 raise PreviewUnavailable("نتیجه تجمیع خارج از انتظار است.")
             if dimension is not None:
@@ -287,6 +449,9 @@ class SourcePreview:
                     "catalog_version":snap["version"],"group_label":group_label,
                     "related_table":dimension[0]["table"] if dimension is not None else None,
                     "related_pairs":dimension[0]["pairs"] if dimension is not None else None,
+                    "date_range": ({"start":spec.date_range.start,"end":spec.date_range.end,
+                        "days":calendar_days,"encoding":calendar[0]["encoding"],"table":calendar[0]["table"],
+                        "column_name":calendar[0]["column_name"],"pairs":calendar[0]["pairs"]} if calendar is not None else None),
                     "executed_at":int(time.time()),"local_tls_test":source["trust_server_certificate"],
                     "rows":rows}
         finally:

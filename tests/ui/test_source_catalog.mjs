@@ -39,13 +39,17 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
         else if(url.endsWith('/objects/1/metrics/m1/preview')){
             const body=JSON.parse(options.body);
             if(body.related_group){
-                assert.deepEqual(body,{expected_revision:2,expected_context:'review-token',group_column:null,group_revision:null,
-                    related_group:{relation_id:'r1',column:2,expected_context:'dimension-token'}});
+                const expected={expected_revision:2,expected_context:'review-token',group_column:null,group_revision:null,
+                    related_group:{relation_id:'r1',column:2,expected_context:'dimension-token'}};
+                if(body.date_range)expected.date_range={relation_id:'r2',column:2,expected_context:'calendar-token',start:'۱۴۰۵/۰۱/۰۱',end:'1405/09/22'};
+                assert.deepEqual(body,expected);
                 data={label:'فروش خالص',unit:'ریال',source_name:'DWH',table:'sale.Invoice',catalog_version:1,group_label:'گروه کالا',calculation:'signed_sum',
                     related_table:'sale.Product',related_pairs:[{source:'Product_ID',target:'ID'}],executed_at:1760000000,local_tls_test:false,
                     rows:[{group:null,value:'10',matched_rows:'1',non_null_rows:'1',relation_status:'unmatched'},
                           {group:null,value:'20',matched_rows:'1',non_null_rows:'1',relation_status:'matched'},
                           {group:'ابزار',value:'30',matched_rows:'1',non_null_rows:'1',relation_status:'matched'}]};
+                if(body.date_range)data.date_range={start:'1405/01/01',end:'1405/09/22',days:268,encoding:'jalali_yyyymmdd',
+                    table:'sale.Calendar',column_name:'PersianDay',pairs:[{source:'Date_ID',target:'ID'}]};
             }else{
                 assert.deepEqual(body,{expected_revision:2,expected_context:'review-token',group_column:3,group_revision:4});
                 data={label:'فروش خالص',unit:'ریال',source_name:'DWH',table:'sale.Invoice',catalog_version:1,group_label:'وضعیت',calculation:'signed_sum',
@@ -83,6 +87,8 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
                     {ordinal:3,name:'Status',can_sum:true,can_distinct:true,can_filter:true,can_sign:true,can_group:true,semantic:{label:'وضعیت',decision:'approved',role:'status',revision:4}}],
                 related_groups:[{relation_id:'r1',column:2,expected_context:'dimension-token',title:'گروه کالا',
                     table:'sale.Product',column_name:'Group_Name',pairs:[{source:'Product_ID',target:'ID'}]}],
+                calendar_options:[{relation_id:'r2',column:2,expected_context:'calendar-token',title:'روز شمسی',
+                    table:'sale.Calendar',column_name:'PersianDay',encoding:'jalali_yyyymmdd',pairs:[{source:'Date_ID',target:'ID'}]}],
                 metrics:metric?[metric]:[]};
         }
         else if(url.includes('/objects?'))data={snapshot,total:1,offset:0,limit:50,objects:[{object_no:1,schema_name:'sale',object_name:'Invoice',kind:'table',column_count:1,key_count:0,fk_count:0}]};
@@ -168,21 +174,32 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
     const group=preview.children[2].children[0];
     assert.equal(group.children[1].value,'3');
     group.value='3';
-    await preview.children[3].fire('click');
-    assert.match(preview.children[4].textContent,/مستقیماً/);
-    const result=preview.children[5],table=result.children[2].children[0];
+    await preview.children[4].fire('click');
+    assert.match(preview.children[5].textContent,/مستقیماً/);
+    const result=preview.children[6],table=result.children[2].children[0];
     assert.equal(table.children[1].children[0].children[1].textContent,'۱٬۲۳۴٬۵۶۷٬۸۹۰٬۱۲۳٬۴۵۶٬۷۸۹٫۱۲۰۰');
     await group.fire('change');
     assert.equal(result.children.length,0);
     assert.equal(group.children[2].value,'r1:2');
     assert.match(group.children[2].textContent,/Product_ID → ID/);
-    group.value='r1:2';await preview.children[3].fire('click');
+    group.value='r1:2';await preview.children[4].fire('click');
     assert.match(result.children[1].textContent,/sale.Product/);
     const relRows=result.children[3].children[0].children[1].children;
     assert.equal(relRows[0].children[0].textContent,'بدون تطبیق در جدول مقصد');
     assert.equal(relRows[1].children[0].textContent,'مقدار دسته‌بندی تهی در مقصد');
     assert.equal(relRows[2].children[0].textContent,'ابزار');
     assert.match(result.children.at(-1).textContent,/حذف نشده‌اند/);
+    const calendarFields=preview.children[3],calendar=calendarFields.children[0].children[0];
+    const start=calendarFields.children[1].children[0],end=calendarFields.children[2].children[0];
+    assert.equal(start.disabled,true);
+    calendar.value='r2:2';await calendar.fire('change');
+    assert.equal(start.disabled,false);assert.equal(result.children.length,0);
+    await preview.children[4].fire('click');
+    assert.match(preview.children[5].textContent,/ابتدا و انتهای/);
+    start.value='۱۴۰۵/۰۱/۰۱';end.value='1405/09/22';
+    await preview.children[4].fire('click');
+    assert.match(result.children[3].textContent,/1405\/01\/01 تا 1405\/09\/22/);
+    await start.fire('input');assert.equal(result.children.length,0);
     const diagnostic=preview.children.at(-1);
     assert.match(diagnostic.children[0].textContent,/چرا گزینه تفکیک/);
     const diagnosticFields=diagnostic.children[2];

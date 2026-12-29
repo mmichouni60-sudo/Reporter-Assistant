@@ -63,3 +63,9 @@ body[data-role=viewer] [data-analyst-only]{display:none!important}
 .metric-related-diagnostics details{border-top:1px solid #e1e6ee;padding:10px 0}
 .metric-diagnostic-column{border-right:3px solid #d5deed;padding:4px 10px;margin:8px 0}
 .metric-related-diagnostics ul{margin:6px 0;padding-inline-start:24px}
+
+.metric-calendar{display:flex;flex-wrap:wrap;gap:8px;align-items:end;border-top:1px solid #dce3ed;margin-top:8px;padding-top:4px}
+#metric-section .metric-calendar label{flex:1;min-width:min(100%,160px);margin:4px 0}
+#metric-section .metric-calendar label:first-child{flex-basis:100%;max-width:none}
+.metric-calendar .hint{flex-basis:100%}
+.metric-calendar input{margin-top:4px}

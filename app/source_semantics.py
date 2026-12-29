@@ -16,10 +16,10 @@ from app.semantic_terms import (words, table_label, column_label, identifier_lik
     TABLE_TERMS, EXACT_CATEGORY, EXACT_DESCRIPTIVE)
 
 TABLE_ROLES = ("fact", "dimension", "lookup", "bridge", "other")
-COLUMN_ROLES = ("identifier", "reference", "date", "date_key", "amount", "quantity",
+COLUMN_ROLES = ("identifier", "reference", "date", "date_key", "jalali_day", "gregorian_day", "amount", "quantity",
                 "unit", "status", "flag", "category", "description", "percentage", "rate", "unit_price", "other")
 Role = Literal["fact", "dimension", "lookup", "bridge", "identifier", "reference",
-               "date", "date_key", "amount", "quantity", "unit", "status", "flag",
+               "date", "date_key", "jalali_day", "gregorian_day", "amount", "quantity", "unit", "status", "flag",
                "category", "description", "percentage", "rate", "unit_price", "other"]
 NUMERIC = {"tinyint","smallint","int","bigint","decimal","numeric","money","smallmoney","float","real"}
 DATES = {"date","datetime","datetime2","smalldatetime","datetimeoffset"}
@@ -46,6 +46,20 @@ class SemanticEdit(BaseModel):
         if isinstance(value,list) and len({v.casefold() for v in value}) != len(value):
             raise ValueError("Duplicate aliases")
         return value
+
+
+def calendar_encoding(c,role):
+    """Explicit approval is needed; physical type alone never implies a day encoding."""
+    if c is None or c.get("computed") or c.get("type_schema")!="sys":
+        return None
+    typ=c["type"].lower()
+    if role=="jalali_day" and typ in {"int","bigint"}:
+        return "jalali_yyyymmdd"
+    if role=="gregorian_day" and typ in {"int","bigint"}:
+        return "gregorian_yyyymmdd"
+    if role=="gregorian_day" and typ in {"date","datetime","datetime2","smalldatetime"}:
+        return "gregorian_date"
+    return None
 
 
 def _hint(label,role,reason):
@@ -250,6 +264,8 @@ class SemanticStore:
                 allowed=DATES if spec.role=="date" else NUMERIC
                 if c.get("type_schema")!="sys" or c["type"].lower() not in allowed:
                     raise SourceConflict("نوع فیزیکی ستون با نقش عددی یا تاریخ سازگار نیست.")
+            if spec.role in {"jalali_day","gregorian_day"} and not calendar_encoding(c,spec.role):
+                raise SourceConflict("نقش روز تقویم فقط برای ستون غیرمحاسباتی با نوع فیزیکی پشتیبانی‌شده مجاز است.")
             rid=_id(snapshot_id,object_no,ordinal);old=self._row(db,rid)
             if (old["revision"] if old else 0)!=spec.expected_revision:
                 raise SourceConflict("دانش تغییر کرده است؛ فهرست را دوباره بارگذاری کنید.")

@@ -277,3 +277,23 @@ class SourceApiTests(TestCase):
         self.assertEqual(self.client.get(endpoint+"?related_target="+"a"*258).status_code,422)
         self.login("viewer")
         self.assertEqual(self.client.get(endpoint+query).status_code,403)
+
+    def test_calendar_preview_api_normalizes_bound_dates_and_rejects_sql(self):
+        self.login()
+        path="/api/data-sources/"+"a"*32+"/catalog/"+"b"*32+"/objects/1/metrics/"+"c"*32+"/preview"
+        body={"expected_revision":2,"expected_context":"d"*64,
+              "date_range":{"relation_id":"e"*32,"column":3,"expected_context":"f"*64,
+                            "start":"۱۴۰۵/۰۱/۰۱","end":"14050922"}}
+        with patch("app.source_api.SourcePreview.run",return_value={"rows":[]}) as run:
+            bad=body|{"date_range":body["date_range"]|{"sql":"SELECT 1"}}
+            self.assertEqual(self.client.post(path,json=bad,headers=HEADERS).status_code,422)
+            self.assertEqual(self.client.post(path,json=body).status_code,403)
+            run.assert_not_called()
+            res=self.client.post(path,json=body,headers=HEADERS)
+            self.assertEqual(res.status_code,200,res.text)
+            self.assertEqual(run.call_args.args[-1].date_range.start,"1405/01/01")
+            self.assertEqual(run.call_args.args[-1].date_range.end,"1405/09/22")
+            self.login("viewer")
+            self.assertEqual(self.client.post(path,json=body,headers=HEADERS).status_code,403)
+        events=audit_store().list()["events"]
+        self.assertNotIn("1405/01/01",str(events))

@@ -251,8 +251,8 @@ el('relation-manual-form').addEventListener('submit',e=>{e.preventDefault();retu
 },el('relation-status'))});
 const tableRoles={fact:'جدول رویدادها / تراکنش‌ها',dimension:'جدول اطلاعات توصیفی',lookup:'جدول مرجع / فهرست کدها',bridge:'جدول واسط ارتباط',other:'کاربرد نامشخص'};
 const tableRoleHelp={fact:'مانند فروش، خرید یا گردش انبار؛ معنی هر ردیف را مشخص کنید.',dimension:'مانند کالا، مشتری یا تاریخ؛ برای دسته‌بندی گزارش.',lookup:'فهرست کدها و عنوان‌های معتبر.',bridge:'برای مرتبط کردن موجودیت‌ها؛ کاردینالیتی باید بررسی شود.',other:'مدیر باید کاربرد واقعی جدول را تعیین کند.'};
-const columnRoles={identifier:'شناسه / کد',reference:'کلید اتصال به جدول دیگر',date:'تاریخ واقعی',date_key:'کلید اتصال به تقویم',amount:'مبلغ پولی',quantity:'مقدار قابل اندازه‌گیری',unit:'واحد اندازه‌گیری',status:'وضعیت / مرحله',flag:'شرط بله / خیر',category:'گروه‌بندی',description:'نام یا توضیح',percentage:'درصد',rate:'نرخ یا ضریب',unit_price:'مبلغ به ازای یک واحد',other:'کاربرد نامشخص'};
-const columnRoleHelp={identifier:'برای شناسایی؛ جمع عددی معنی ندارد.',reference:'برای اتصال؛ مسیر رابطه باید تأیید شود.',date:'برای فیلتر زمانی؛ تقویم باید مشخص شود.',date_key:'شناسه تاریخ است، نه مقدار قابل جمع.',amount:'واحد پول و فرمول تجمیع باید تعریف شود.',quantity:'واحد و قواعد جمع باید تعریف شود.',unit:'مانند عدد، کیلوگرم یا متر.',status:'کد وضعیت؛ معنی کدها را مشخص کنید.',flag:'معنی صفر و یک یا مقادیر دیگر را تعیین کنید.',category:'برای فیلتر یا دسته‌بندی نتایج.',description:'برای نمایش و جست‌وجو، نه جمع عددی.',percentage:'مقیاس درصد و روش محاسبه را مشخص کنید.',rate:'نرخ تبدیل یا ضریب؛ مستقیماً جمع نشود.',unit_price:'قیمت واحد؛ مستقیماً جمع نشود.',other:'معنی و کاربرد واقعی هنوز مشخص نیست.'};
+const columnRoles={identifier:'شناسه / کد',reference:'کلید اتصال به جدول دیگر',date:'تاریخ واقعی',date_key:'کلید اتصال به تقویم',jalali_day:'روز شمسی (عدد YYYYMMDD)',gregorian_day:'روز میلادی (تاریخ یا عدد YYYYMMDD)',amount:'مبلغ پولی',quantity:'مقدار قابل اندازه‌گیری',unit:'واحد اندازه‌گیری',status:'وضعیت / مرحله',flag:'شرط بله / خیر',category:'گروه‌بندی',description:'نام یا توضیح',percentage:'درصد',rate:'نرخ یا ضریب',unit_price:'مبلغ به ازای یک واحد',other:'کاربرد نامشخص'};
+const columnRoleHelp={identifier:'برای شناسایی؛ جمع عددی معنی ندارد.',reference:'برای اتصال؛ مسیر رابطه باید تأیید شود.',date:'برای فیلتر زمانی؛ تقویم باید مشخص شود.',date_key:'شناسه تاریخ است، نه مقدار قابل جمع.',jalali_day:'فقط ستون عدد صحیح روز شمسی مانند 14050922؛ با کلید اتصال اشتباه نشود.',gregorian_day:'روز میلادی واقعی در نوع تاریخ SQL یا عدد صحیح مانند 20261213؛ نه شناسه ترتیبی.',amount:'واحد پول و فرمول تجمیع باید تعریف شود.',quantity:'واحد و قواعد جمع باید تعریف شود.',unit:'مانند عدد، کیلوگرم یا متر.',status:'کد وضعیت؛ معنی کدها را مشخص کنید.',flag:'معنی صفر و یک یا مقادیر دیگر را تعیین کنید.',category:'برای فیلتر یا دسته‌بندی نتایج.',description:'برای نمایش و جست‌وجو، نه جمع عددی.',percentage:'مقیاس درصد و روش محاسبه را مشخص کنید.',rate:'نرخ تبدیل یا ضریب؛ مستقیماً جمع نشود.',unit_price:'قیمت واحد؛ مستقیماً جمع نشود.',other:'معنی و کاربرد واقعی هنوز مشخص نیست.'};
 function semanticRoleHelp(){
     const roles=semanticTarget?.ordinal===0?tableRoleHelp:columnRoleHelp;
     el('semantic-role-help').textContent=roles[el('semantic-role').value]||'';
@@ -506,7 +506,7 @@ function relatedDiagnosticPanel(data){
 function previewPanel(metric,data){
     const panel=node('div');panel.className='metric-preview';
     panel.append(node('h4','پیش‌نمایش زنده گزارش'));
-    const hint=node('p','کل ردیف‌های مشمول شاخص، بدون محدودیت تاریخ؛ تفکیک از همین جدول یا یک جدول بُعد مرتبط و تأییدشده. تازگی و کامل بودن داده‌ها تأیید نشده است.');hint.className='hint';panel.append(hint);
+    const hint=node('p','ردیف‌های مشمول شاخص؛ تفکیک از همین جدول یا یک جدول بُعد تأییدشده. فیلتر تاریخ اختیاری است؛ تازگی و کامل بودن داده‌ها تأیید نشده است.');hint.className='hint';panel.append(hint);
     const label=node('label','تفکیک گزارش'),group=node('select');
     // Only server-approved low-cardinality roles are offered. The server independently rechecks.
     const all=node('option','بدون تفکیک (جمع کل / تعداد کل)');all.value='';group.append(all);
@@ -519,6 +519,25 @@ function previewPanel(metric,data){
         opt.value=r.relation_id+':'+r.column;group.append(opt);
     }
     label.append(group);panel.append(label);
+    const calendarBox=node('div');calendarBox.className='metric-calendar';
+    const calendarLabel=node('label','محدوده تاریخ'),calendar=node('select');
+    calendar.append(option('','بدون محدودیت تاریخ'));
+    const calendars=data.calendar_options||[];
+    for(const c of calendars){
+        const path=c.pairs.map(p=>p.source+' → '+p.target).join('، ');
+        const kind=c.encoding==='jalali_yyyymmdd'?'شمسی':'میلادی';
+        calendar.append(option(c.relation_id+':'+c.column,kind+' | '+c.title+' — '+c.table+'.'+c.column_name+' | '+path));
+    }
+    calendarLabel.append(calendar);calendarBox.append(calendarLabel);
+    const startLabel=node('label','از تاریخ (شامل)'),endLabel=node('label','تا تاریخ (شامل)');
+    const start=node('input'),end=node('input');
+    for(const field of [start,end]){field.type='text';field.maxLength=10;field.dir='ltr';field.inputMode='numeric';field.disabled=true;}
+    startLabel.append(start);endLabel.append(end);calendarBox.append(startLabel,endLabel);
+    const calendarHint=node('p',calendars.length?'بازه حداکثر ۳۶۶۰ روز؛ ابتدا و انتها باید در تقویم موجود باشند.':'برای فعال شدن فیلتر تاریخ، رابطه مستقیم تقویم، نقش و دانه‌بندی جدول مقصد و ستون روز شمسی یا میلادی را تأیید کنید.');
+    calendarHint.className='hint';calendarBox.append(calendarHint);
+    if(data.calendar_options_truncated)calendarHint.textContent+=' فهرست به ۲۰۰ گزینه محدود است.';
+    panel.append(calendarBox);
+
     const relationHint=node('p',related.length?'در تفکیک مرتبط، کلیدهای تکراریِ مؤثر موجب توقف و کلیدهای بدون تطبیق جداگانه نمایش داده می‌شوند.':'برای تفکیک مرتبط، رابطه مستقیم با آزمون و تأیید مدیر، نقش و دانه‌بندی جدول بُعد/مرجع و دانش معنایی ستون دسته‌بندی مقصد را تأیید کنید.');
     relationHint.className='hint';
     if(data.related_groups_truncated)relationHint.textContent+=' فهرست به ۲۰۰ گزینه محدود است.';
@@ -529,20 +548,40 @@ function previewPanel(metric,data){
     if(!available)message.textContent='ابتدا اتصال منبع و تنظیم گواهی را بررسی کنید.';
     const output=node('div');output.className='metric-preview-result';
     panel.append(button,message,output,relationHint,relatedDiagnosticPanel(data));
-    group.addEventListener('change',()=>{output.replaceChildren();if(available)message.textContent=''});
+    const clearResult=()=>{output.replaceChildren();if(available)message.textContent=''};
+    group.addEventListener('change',clearResult);
+    calendar.addEventListener('change',()=>{
+        const chosen=calendars.find(c=>c.relation_id+':'+c.column===calendar.value);
+        start.disabled=end.disabled=!chosen;
+        start.value=end.value='';
+        start.placeholder=chosen?.encoding==='jalali_yyyymmdd'?'1405/01/01':'2026/01/01';
+        end.placeholder=chosen?.encoding==='jalali_yyyymmdd'?'1405/09/22':'2026/12/31';
+        clearResult();
+    });
+    start.addEventListener('input',clearResult);end.addEventListener('input',clearResult);
     button.addEventListener('click',()=>run(async()=>{
-        output.replaceChildren();button.disabled=true;group.disabled=true;
+        output.replaceChildren();button.disabled=true;group.disabled=true;calendar.disabled=true;start.disabled=end.disabled=true;
         const selected=groups.find(c=>String(c.ordinal)===group.value);
         const linked=related.find(r=>r.relation_id+':'+r.column===group.value);
         try{
             const body={expected_revision:metric.revision,expected_context:metric.review_context,
                 group_column:selected?.ordinal??null,group_revision:selected?.semantic.revision??null};
             if(linked)body.related_group={relation_id:linked.relation_id,column:linked.column,expected_context:linked.expected_context};
+            const chosen=calendars.find(c=>c.relation_id+':'+c.column===calendar.value);
+            if(chosen){
+                if(!start.value.trim()||!end.value.trim())throw Error('ابتدا و انتهای بازه تاریخ را وارد کنید.');
+                body.date_range={relation_id:chosen.relation_id,column:chosen.column,expected_context:chosen.expected_context,start:start.value.trim(),end:end.value.trim()};
+            }
             const result=await accountRequest(metricsBase()+'/'+encodeURIComponent(metric.id)+'/preview',{method:'POST',body});
             output.append(node('h4',result.label+' | '+(result.group_label?'به تفکیک '+result.group_label:'کل ردیف‌های مشمول')));
             const stamp=node('p',result.source_name+' | '+result.table+(result.related_table?' ← '+result.related_table:'')+' | نسخه '+result.catalog_version+' | '+date.format(new Date(result.executed_at*1000)));
             stamp.className='hint';output.append(stamp);
             if(result.related_pairs?.length){const link=node('p','رابطه: '+result.related_pairs.map(p=>p.source+' → '+p.target).join('، '));link.className='hint';output.append(link);}
+            if(result.date_range){
+                const d=result.date_range;
+                const period=node('p','دوره '+(d.encoding==='jalali_yyyymmdd'?'شمسی':'میلادی')+': '+d.start+' تا '+d.end+' | '+d.days.toLocaleString('fa-IR')+' روز | '+d.table+'.'+d.column_name+' | '+d.pairs.map(p=>p.source+' → '+p.target).join('، '));
+                period.className='hint';output.append(period);
+            }
             if(result.local_tls_test){const warning=node('p','اتصال آزمایشی محلی بدون اعتبارسنجی گواهی؛ مناسب بهره‌برداری نیست.');warning.className='warning';output.append(warning)}
             const scroll=node('div');scroll.className='scroll';const table=node('table'),head=node('thead'),hr=node('tr'),tbody=node('tbody');
             const hasValue=result.calculation!=='count_rows';
@@ -565,7 +604,7 @@ function previewPanel(metric,data){
             }
             if(result.group_label&&result.calculation==='count_distinct')output.append(node('p','شمارش متمایز در هر گروه مستقل است؛ جمع شمارش گروه‌ها ممکن است از شمارش متمایز کل بیشتر باشد.'));
             return 'نتیجه مستقیماً از منبع داده خوانده شد.';
-        }finally{button.disabled=!available;group.disabled=false}
+        }finally{button.disabled=!available;group.disabled=false;calendar.disabled=false;start.disabled=end.disabled=!calendar.value}
     },message));
     return panel;
 }

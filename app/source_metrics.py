@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, String
 from app.data_sources import SourceConflict, SourceNotFound
 from app.source_catalog import _json
 from app.source_relationships import Decision, compatible
-from app.source_semantics import SemanticStore
+from app.source_semantics import SemanticStore, calendar_encoding
 
 MAX_METRICS = 200
 EXACT_NUMERIC = {"tinyint","smallint","int","bigint","decimal","numeric","money","smallmoney"}
@@ -210,6 +210,33 @@ def _related_options(db, snapshot_id, object_no, src, rel, semantic):
         yield {"relation_id":rel["id"],"column":c["ordinal"],"expected_context":token,
                "title":group["label"],"table":dst["schema"]+"."+dst["name"],
                "column_name":c["name"],"pairs":pairs},dst,c
+
+
+def _calendar_options(db,snapshot_id,object_no,src,rel,semantic):
+    """Explicit, reviewed day encodings, never inferred from names or a date key."""
+    if rel["from_object"]!=object_no:
+        return
+    dst=semantic._object(db,snapshot_id,rel["to_object"])
+    pairs=json.loads(rel["pairs_json"])
+    if _relation_issues(src,dst,rel,object_no,pairs):
+        return
+    sem=_semantic_entries(db,snapshot_id,rel["to_object"],semantic)
+    table=sem.get(0)
+    if _table_issues(table):
+        return
+    for c in dst["columns"]:
+        day=sem.get(c["ordinal"])
+        if not day or day["decision"]!="approved" or c.get("computed"):
+            continue
+        encoding=calendar_encoding(c,day["role"])
+        if not encoding:
+            continue
+        token=_context_hash({"snapshot":snapshot_id,"relation":rel["id"],"revision":rel["revision"],
+                             "table":[table["id"],table["revision"]],
+                             "day":[day["id"],day["revision"]],"encoding":encoding})
+        yield {"relation_id":rel["id"],"column":c["ordinal"],"expected_context":token,
+               "title":day["label"],"table":dst["schema"]+"."+dst["name"],
+               "column_name":c["name"],"pairs":pairs,"encoding":encoding},dst,c
 
 
 def _diagnose_relation(db,snapshot_id,object_no,src,target_no,rel,semantic,column):
@@ -486,6 +513,29 @@ class MetricStore:
                         return public,dst,c
         raise SourceConflict("رابطه یا دانش معنایی جدول مقصد دیگر معتبر نیست؛ کاتالوگ و تأییدها را بررسی کنید.")
 
+    def _calendars(self,db,snapshot_id,object_no,obj):
+        if not _approved_relations_exist(db):
+            return [],False
+        options=[]
+        for rel in db.execute("""SELECT * FROM source_relationships
+                WHERE snapshot_id=? AND from_object=? AND decision='approved'
+                ORDER BY to_object,id""",(snapshot_id,object_no)):
+            for public,_,_ in _calendar_options(db,snapshot_id,object_no,obj,rel,self.semantic):
+                if len(options)>=MAX_RELATED_GROUPS:
+                    return options,True
+                options.append(public)
+        return options,False
+
+    def resolve_calendar(self,db,snapshot_id,object_no,obj,spec):
+        if _approved_relations_exist(db):
+            rel=db.execute("""SELECT * FROM source_relationships WHERE snapshot_id=? AND id=?
+                AND from_object=? AND decision='approved'""",(snapshot_id,spec.relation_id,object_no)).fetchone()
+            if rel:
+                for public,dst,c in _calendar_options(db,snapshot_id,object_no,obj,rel,self.semantic):
+                    if public["column"]==spec.column and public["expected_context"]==spec.expected_context:
+                        return public,dst,c
+        raise SourceConflict("رابطه تقویم یا دانش معنایی روز معتبر نیست؛ فهرست را دوباره بارگذاری کنید.")
+
     def list(self,sid,snapshot_id,object_no,*,related_target=None,related_column=None):
         with closing(self._connect()) as db,db:
             db.execute("BEGIN")
@@ -494,9 +544,10 @@ class MetricStore:
                             (snapshot_id,object_no))
             metrics=[self._public(r,current,obj,sem) for r in rows]
             related,clipped=self._related(db,snapshot_id,object_no,obj) if current else ([],False)
+            calendars,calendars_clipped=self._calendars(db,snapshot_id,object_no,obj) if current else ([],False)
             diagnostics=self._related_diagnostics(db,snapshot_id,object_no,obj,current,related_target,related_column)
             return {"snapshot":snap,"current":current,"object_no":object_no,"name":obj["schema"]+"."+obj["name"],"kind":obj["kind"],
-                    "table":sem.get(0),"related_groups":related,"related_groups_truncated":clipped,"related_diagnostics":diagnostics,"columns":[{"ordinal":c["ordinal"],"name":c["name"],"type":c["type_schema"]+"."+c["type"],
+                    "table":sem.get(0),"calendar_options":calendars,"calendar_options_truncated":calendars_clipped,"related_groups":related,"related_groups_truncated":clipped,"related_diagnostics":diagnostics,"columns":[{"ordinal":c["ordinal"],"name":c["name"],"type":c["type_schema"]+"."+c["type"],
                     "can_sum":_type(c) in EXACT_NUMERIC,"can_distinct":_type(c) in DISTINCT_TYPES and (_type(c) not in TEXT_TYPES or c["max_length_bytes"]>0),
                     "can_filter":_type(c) in FILTER_TYPES and (_type(c) not in TEXT_TYPES or c["max_length_bytes"]>0),
                     "can_sign":_type(c) in set(INT_RANGES)|{"decimal","numeric"},
