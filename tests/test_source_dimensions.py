@@ -231,3 +231,80 @@ class DimensionTests(TestCase):
         with patch("app.source_reports.open_sqlserver") as connect:
             with self.assertRaises(SourceConflict):self.preview(self.request(old))
             connect.assert_not_called()
+
+    def diagnostic(self, target="sale.Dim_Product", column="Group_Name"):
+        return self.store.list(self.sid,self.snap,1,related_target=target,related_column=column)["related_diagnostics"]
+
+    def test_diagnostics_show_exact_prerequisites_and_ready_state(self):
+        with patch("app.source_reports.open_sqlserver") as connect:
+            first=self.diagnostic()["items"][0]
+            self.assertEqual(first["direction"],"outgoing")
+            self.assertEqual(first["decision"],"pending")
+            self.assertTrue(any("رابطه تأیید" in issue for issue in first["issues"]))
+            self.assertTrue(any("آزمون نمونه" in issue for issue in first["issues"]))
+            self.assertFalse(first["columns"][0]["eligible"])
+            self.confirm_relation()
+            second=self.diagnostic()["items"][0]
+            self.assertEqual(second["validation"],"sample_passed")
+            self.assertTrue(any("جدول مقصد" in issue for issue in second["issues"]))
+            self.confirm_semantic(0,"dimension","کالا",grain="یک ردیف")
+            third=self.diagnostic()["items"][0]
+            self.assertEqual(third["issues"],[])
+            self.assertTrue(third["columns"][0]["issues"])
+            self.confirm_semantic(2,"category","گروه کالا")
+            last=self.diagnostic()["items"][0]
+            self.assertTrue(last["columns"][0]["eligible"])
+            self.assertEqual(last["columns"][0]["issues"],[])
+            self.assertEqual(len(self.listing()["related_groups"]),1)
+            connect.assert_not_called()
+
+    def test_diagnostics_missing_and_reversed_relationship(self):
+        with closing(self.rel._connect()) as db,db:
+            db.execute("DELETE FROM source_relationships WHERE id=?",(self.rid,))
+        missing=self.diagnostic()["items"][0]
+        self.assertEqual(missing["direction"],"missing")
+        self.assertTrue(any("رابطه مستقیم ثبت نشده" in issue for issue in missing["issues"]))
+        self.assertEqual(missing["target_object_no"],2)
+        self.rid=self.rel.manual(self.sid,self.snap,ManualRelation(source_name="sale.Dim_Product",
+            target_name="sale.Fact_Invoice",pairs=[{"source":"Product_ID_BK","target":"Product_ID"}]))["id"]
+        self.confirm_relation()
+        self.confirm_semantic(0,"dimension","کالا",grain="یک ردیف")
+        self.confirm_semantic(2,"category","گروه")
+        reverse=self.diagnostic()["items"][0]
+        self.assertEqual(reverse["direction"],"incoming")
+        self.assertTrue(any("جهت رابطه" in issue for issue in reverse["issues"]))
+        self.assertFalse(reverse["columns"][0]["eligible"])
+        self.assertEqual(self.listing()["related_groups"],[])
+
+    def test_diagnostics_metadata_boundaries_and_no_relaxed_eligibility(self):
+        self.confirm()
+        with closing(self.store._connect()) as db,db:
+            # Simulate another company's catalog where a text column is too wide.
+            import json
+            dst=self.data["objects"][1]
+            dst["columns"][1]["max_length_bytes"]=2000
+            db.execute("UPDATE source_catalog_objects SET detail_json=? WHERE snapshot_id=? AND object_no=2",
+                       (json.dumps(dst),self.snap))
+        item=self.diagnostic()["items"][0]
+        self.assertEqual(item["columns"][0]["max_length_bytes"],2000)
+        self.assertTrue(any("طول فیزیکی" in issue for issue in item["columns"][0]["issues"]))
+        self.assertEqual(self.listing()["related_groups"],[])
+        self.assertTrue(self.diagnostic(column="not_found")["items"][0]["column_not_found"])
+        self.assertIn("یافت نشد",self.diagnostic(target="absent")["message"])
+        self.assertIn("ابتدا نام جدول",self.diagnostic(target="")["message"])
+        self.assertIn("خود جدول",self.diagnostic(target="sale.Fact_Invoice")["message"])
+
+    def test_diagnostics_default_is_bounded_and_stale_version_read_only(self):
+        with patch("app.source_metrics.MAX_DIAGNOSTIC_RELATIONS",1):
+            self.rel.manual(self.sid,self.snap,ManualRelation(source_name="sale.Dim_Product",
+                target_name="sale.Fact_Invoice",pairs=[{"source":"Product_ID_BK","target":"Product_ID"}]))
+            result=self.listing()["related_diagnostics"]
+            self.assertEqual(result["total"],2)
+            self.assertTrue(result["truncated"])
+            self.assertEqual(len(result["items"]),1)
+        changed=dataset()
+        changed["objects"][1]["columns"].append(col("Extra",ordinal=4))
+        self.catalog._save(self.source,changed)
+        diagnostic=self.diagnostic()
+        self.assertEqual(diagnostic["items"],[])
+        self.assertIn("نسخه فعلی",diagnostic["message"])

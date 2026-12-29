@@ -65,6 +65,17 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
             metric={...body,id:'m1',decision:'pending',revision:1,ready:true,usable:false,issues:[],review_context:'review-token',unit:'ریال',
                 preview:{formula:'جمع فروش منهای برگشت',filters:['وضعیت ۲ و ۱۱'],null_policy:'مقدار تهی حذف می‌شود.'}};data=metric;
         }
+        else if(url.includes('/objects/1/metrics?')){
+            const q=new URLSearchParams(url.split('?')[1]);
+            assert.equal(q.get('related_target'),'sale.Product');
+            assert.equal(q.get('related_column'),'Group_Name');
+            data={related_diagnostics:{target:'sale.Product',column:'Group_Name',total:1,truncated:false,message:'',
+                items:[{target:'sale.Product',target_object_no:2,direction:'outgoing',pairs:[{source:'Product_ID',target:'ID'}],
+                    decision:'approved',validation:'sample_passed',table_role:'dimension',table_decision:'pending',grain:'',
+                    issues:['مفهوم هر ردیف (دانه‌بندی) جدول مقصد خالی است.'],
+                    columns:[{name:'Group_Name',type:'sys.nvarchar',max_length_bytes:200,semantic_role:'category',
+                        semantic_decision:'pending',issues:['دانش معنایی ستون هنوز تأیید مدیر را ندارد.'],eligible:false}]}]}};
+        }
         else if(url.endsWith('/objects/1/metrics')){
             data={snapshot,current:true,name:'sale.Invoice',kind:'table',table:{decision:'approved',role:'fact',grain:'ردیف فاکتور'},
                 columns:[{ordinal:1,name:'Amount',can_sum:true,can_distinct:true,can_filter:true,can_sign:true,semantic},
@@ -172,6 +183,18 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
     assert.equal(relRows[1].children[0].textContent,'مقدار دسته‌بندی تهی در مقصد');
     assert.equal(relRows[2].children[0].textContent,'ابزار');
     assert.match(result.children.at(-1).textContent,/حذف نشده‌اند/);
+    const diagnostic=preview.children.at(-1);
+    assert.match(diagnostic.children[0].textContent,/چرا گزینه تفکیک/);
+    const diagnosticFields=diagnostic.children[2];
+    diagnosticFields.children[0].children[0].value='sale.Product';
+    diagnosticFields.children[1].children[0].value='Group_Name';
+    await diagnosticFields.children[2].fire('click');
+    assert.match(diagnostic.children[3].textContent,/بررسی انجام شد/);
+    const explanation=diagnostic.children[4].children[0];
+    assert.match(explanation.children[0].textContent,/نیازمند بررسی/);
+    assert.match(explanation.children[4].children[0].textContent,/دانه‌بندی/);
+    assert.match(explanation.children[5].children[2].children[0].textContent,/تأیید مدیر/);
+
     await elements['metric-semantic'].fire('click');
     assert.equal(elements['metric-section'].hidden,true);
     assert.equal(elements['semantic-section'].hidden,false);

@@ -160,8 +160,11 @@ def decide_semantic(source_id: str,snapshot_id: str,spec: Decision,request: Requ
 
 
 @router.get("/{source_id}/catalog/{snapshot_id}/objects/{object_no}/metrics")
-def list_metrics(source_id: str,snapshot_id: str,object_no: int = Path(...,ge=1,le=10000)):
-    return operation(lambda store: MetricStore(store).list(source_id,snapshot_id,object_no))
+def list_metrics(source_id: str,snapshot_id: str,object_no: int = Path(...,ge=1,le=10000),
+                 related_target: str | None = Query(None,max_length=257),
+                 related_column: str | None = Query(None,max_length=128)):
+    return operation(lambda store: MetricStore(store).list(source_id,snapshot_id,object_no,
+                     related_target=related_target,related_column=related_column))
 
 
 @router.post("/{source_id}/catalog/{snapshot_id}/objects/{object_no}/metrics",status_code=201)

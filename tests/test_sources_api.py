@@ -254,3 +254,26 @@ class SourceApiTests(TestCase):
             self.assertEqual(res.status_code,409,res.text)
         self.login("viewer")
         self.assertEqual(self.client.post(path,json=body,headers=HEADERS).status_code,403)
+
+    def test_related_diagnostic_query_admin_only_and_bounded(self):
+        from test_source_dimensions import dataset
+        self.login()
+        item=self.client.post("/api/data-sources",headers=HEADERS,json=BODY|{"schemas":["sale"]}).json()
+        uri="/api/data-sources/"+item["id"]
+        with patch("app.data_sources.probe",return_value=True):
+            self.client.post(uri+"/test",headers=HEADERS)
+        with patch("app.source_catalog.read_catalog",return_value=dataset()):
+            snap=self.client.post(uri+"/catalog/scan",headers=HEADERS).json()["snapshot"]["id"]
+        endpoint=uri+"/catalog/"+snap+"/objects/1/metrics"
+        query="?related_target=sale.Dim_Product&related_column=Group_Name"
+        with patch("app.source_reports.open_sqlserver") as connect:
+            r=self.client.get(endpoint+query)
+            self.assertEqual(r.status_code,200,r.text)
+            item=r.json()["related_diagnostics"]["items"][0]
+            self.assertEqual(item["direction"],"missing")
+            self.assertEqual(item["columns"][0]["name"],"Group_Name")
+            self.assertFalse(item["columns"][0]["eligible"])
+            connect.assert_not_called()
+        self.assertEqual(self.client.get(endpoint+"?related_target="+"a"*258).status_code,422)
+        self.login("viewer")
+        self.assertEqual(self.client.get(endpoint+query).status_code,403)

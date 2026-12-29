@@ -172,10 +172,10 @@ el('catalog-next').addEventListener('click',()=>run(async()=>{catalogOffset+=pag
 const relationBase=()=>versionPath()+'/relationships';
 const relationOrigins={declared:'رسمی',suggested:'پیشنهادی',manual:'دستی'};
 const relationDecisions={pending:'در انتظار بررسی',approved:'تأیید مدیر',rejected:'ردشده'};
-async function openRelations(){
+async function openRelations(query=""){
     hideSemantics();hideMetrics();el('relation-section').hidden=false;el('relation-title').textContent=catalogSource.name+'، نسخه '+catalogSnapshots.find(s=>s.id===el('catalog-version').value)?.version;
-    el('relation-origin').value='';el('relation-decision').value='';el('relation-query').value='';
-    relationOffset=0;relationFilters={};
+    el('relation-origin').value='';el('relation-decision').value='';el('relation-query').value=query;
+    relationOffset=0;relationFilters=query?{query}:{};
     for(const id of ['from','to','source-cols','target-cols'])el('relation-manual-'+id).value='';
     el('relation-section').scrollIntoView({block:'start'});
     await loadRelations();
@@ -430,6 +430,79 @@ function exactNumber(value){
     return (integer.replace(/\B(?=(\d{3})+(?!\d))/g,'٬')+(fraction===undefined?'':'٫'+fraction))
         .replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 }
+function relatedDiagnosticPanel(data){
+    const details=node('details');details.className='metric-related-diagnostics';
+    details.open=!(data.related_groups||[]).length;
+    details.append(node('summary','چرا گزینه تفکیک از جدول مرتبط نمایش داده نمی‌شود؟'));
+    const help=node('p','نام فنی جدول و در صورت نیاز نام ستون مقصد را وارد کنید. بررسی فقط از روی کاتالوگ و تأییدهای ثبت‌شده است؛ هیچ گزارش عملیاتی اجرا نمی‌شود.');
+    help.className='hint';details.append(help);
+    const fields=node('div');fields.className='metric-diagnostic-fields';
+    const targetLabel=node('label','نام جدول مقصد (Schema.Table)'),target=node('input');
+    target.type='text';target.maxLength=257;target.dir='ltr';target.placeholder='Schema.Table';
+    targetLabel.append(target);
+    const columnLabel=node('label','نام ستون مقصد (اختیاری)'),column=node('input');
+    column.type='text';column.maxLength=128;column.dir='ltr';column.placeholder='ColumnName';
+    columnLabel.append(column);
+    const check=node('button','بررسی علت');check.type='button';
+    const refresh=node('button','بازخوانی گزینه‌های تفکیک');refresh.type='button';refresh.className='secondary';
+    fields.append(targetLabel,columnLabel,check,refresh);details.append(fields);
+    const status=node('p');status.setAttribute?.('role','status');
+    const findings=node('div');details.append(status,findings);
+    function render(result){
+        findings.replaceChildren();
+        if(!result)return;
+        if(result.message)findings.append(node('p',result.message));
+        if(result.truncated)findings.append(node('p','فقط '+result.items.length+' مسیر از '+result.total+' مسیر نمایش داده شده؛ نام دقیق جدول مقصد را جست‌وجو کنید.'));
+        for(const [index,item] of result.items.entries()){
+            const itemBox=node('details');itemBox.open=Boolean(result.target)||index===0;
+            const valid=item.columns.some(c=>c.eligible);
+            const summary=node('summary',(valid?'آماده انتخاب':'نیازمند بررسی')+' | '+item.target);itemBox.append(summary);
+            const path=(item.pairs||[]).map(p=>p.source+' → '+p.target).join('، ');
+            const direction=item.direction==='outgoing'?'مبدأ شاخص → مقصد':item.direction==='incoming'?'معکوس (مقصد → جدول شاخص)':'رابطه ثبت نشده';
+            itemBox.append(node('p','مسیر: '+direction+(path?' | '+path:'')));
+            const review=item.decision?relationDecisions[item.decision]||item.decision:'ثبت نشده';
+            const validation=item.validation==='sample_passed'?'موفق':item.validation?'ناموفق یا نامعین':'انجام نشده';
+            itemBox.append(node('p','وضعیت رابطه: '+review+' | آزمون نمونه: '+validation));
+            itemBox.append(node('p','نقش جدول: '+(tableRoles[item.table_role]||'تعریف نشده')+' | وضعیت: '+(relationDecisions[item.table_decision]||'تعریف نشده')+' | مفهوم هر ردیف: '+(item.grain||'ثبت نشده')));
+            if(item.issues.length){
+                const list=node('ul');for(const issue of item.issues)list.append(node('li',issue));list.className='warning';itemBox.append(list);
+            }
+            if(item.column_not_found)itemBox.append(node('p','ستون موردنظر در جدول این نسخه پیدا نشد.'));
+            else if(!item.columns.length)itemBox.append(node('p','ستون دارای نقش گروه‌بندی/وضعیت/پرچم تعریف نشده است. نام فنی ستون موردنظر را بالا وارد کنید.'));
+            for(const c of item.columns){
+                const box=node('div');box.className='metric-diagnostic-column';
+                box.append(node('strong',c.name+' | '+c.type+' ('+c.max_length_bytes+' بایت)'));
+                box.append(node('p','نقش: '+(columnRoles[c.semantic_role]||'تعریف نشده')+' | تأیید: '+(relationDecisions[c.semantic_decision]||'تعریف نشده')));
+                if(c.eligible)box.append(node('p','آماده انتخاب؛ اگر فهرست قدیمی است گزینه‌ها را بازخوانی کنید.'));
+                else if(c.issues.length){const list=node('ul');for(const issue of c.issues)list.append(node('li',issue));list.className='warning';box.append(list)}
+                else box.append(node('p','ستون آماده است؛ ابتدا موانع رابطه یا جدول بالا را رفع کنید.'));
+                itemBox.append(box);
+            }
+            if(item.columns_truncated)itemBox.append(node('p','ستون‌های بیشتری وجود دارد؛ نام دقیق ستون را وارد کنید.'));
+            const semantic=node('button','دانش معنایی جدول مقصد');semantic.type='button';
+            semantic.addEventListener('click',()=>run(()=>openSemantic(item.target_object_no),el('semantic-status')));
+            itemBox.append(semantic);
+            const relations=node('button','روابط جداول');relations.type='button';
+            relations.addEventListener('click',()=>run(async()=>{
+                await openRelations(item.target);return 'روابط مربوط به جدول مقصد';
+            },el('relation-status')));
+            itemBox.append(relations);findings.append(itemBox);
+        }
+    }
+    render(data.related_diagnostics);
+    check.addEventListener('click',()=>run(async()=>{
+        const params=new URLSearchParams();
+        if(target.value.trim())params.set('related_target',target.value.trim());
+        if(column.value.trim())params.set('related_column',column.value.trim());
+        findings.replaceChildren();check.disabled=true;
+        try{
+            const fresh=await accountRequest(metricsBase()+'?'+params);
+            render(fresh.related_diagnostics);return 'بررسی انجام شد.';
+        }finally{check.disabled=false}
+    },status));
+    refresh.addEventListener('click',()=>run(async()=>{await loadMetrics();return 'گزینه‌های تفکیک به‌روز شد.'},el('metric-status')));
+    return details;
+}
 function previewPanel(metric,data){
     const panel=node('div');panel.className='metric-preview';
     panel.append(node('h4','پیش‌نمایش زنده گزارش'));
@@ -455,7 +528,7 @@ function previewPanel(metric,data){
     const message=node('p');message.setAttribute?.('role','status');
     if(!available)message.textContent='ابتدا اتصال منبع و تنظیم گواهی را بررسی کنید.';
     const output=node('div');output.className='metric-preview-result';
-    panel.append(button,message,output,relationHint);
+    panel.append(button,message,output,relationHint,relatedDiagnosticPanel(data));
     group.addEventListener('change',()=>{output.replaceChildren();if(available)message.textContent=''});
     button.addEventListener('click',()=>run(async()=>{
         output.replaceChildren();button.disabled=true;group.disabled=true;

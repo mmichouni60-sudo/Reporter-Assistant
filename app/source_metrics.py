@@ -98,18 +98,31 @@ def _type(c):
     return c["type"].lower() if c.get("type_schema")=="sys" else ""
 
 
+def _group_issues(c,semantic):
+    typ=_type(c)
+    issues=[]
+    if not semantic:
+        issues.append("دانش معنایی ستون تعریف نشده است.")
+    else:
+        if semantic["decision"]!="approved":
+            issues.append("دانش معنایی ستون هنوز تأیید مدیر را ندارد.")
+        if semantic["role"] not in {"category","status","flag"}:
+            issues.append("نقش ستون باید گروه‌بندی، وضعیت یا شرط بله / خیر باشد.")
+    if c.get("computed"):
+        issues.append("ستون محاسباتی در پیش‌نمایش پشتیبانی نمی‌شود.")
+    if typ not in INT_RANGES and not (typ in TEXT_TYPES and 0<c.get("max_length_bytes",0)<=512):
+        issues.append("نوع یا طول فیزیکی ستون برای تفکیک پشتیبانی نمی‌شود؛ عدد صحیح/bit یا متن حداکثر ۵۱۲ بایت لازم است.")
+    return issues
+
+
 def can_group(c, semantic):
     """Only explicit reviewed categories/statuses/flags, not identifiers or free text."""
-    typ = _type(c)
-    return bool(semantic and semantic["decision"] == "approved"
-                and semantic["role"] in {"category","status","flag"}
-                and not c.get("computed")
-                and (typ in INT_RANGES or
-                     (typ in TEXT_TYPES and 0 < c.get("max_length_bytes",0) <= 512)))
-
+    return not _group_issues(c,semantic)
 
 
 MAX_RELATED_GROUPS = 200
+MAX_DIAGNOSTIC_RELATIONS = 10
+MAX_DIAGNOSTIC_COLUMNS = 12
 JOIN_KEY_TYPES = (set(INT_RANGES)-{"bit"}) | {"decimal","numeric"}
 
 
@@ -132,23 +145,64 @@ def _approved_relations_exist(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_relationships'").fetchone() is not None
 
 
+def _relation_issues(src,dst,rel,object_no,pairs):
+    issues=[]
+    if rel is None:
+        return ["بین جدول شاخص و جدول مقصد رابطه مستقیم ثبت نشده است."]
+    if rel["from_object"]!=object_no or rel["to_object"]==object_no:
+        issues.append("جهت رابطه صحیح نیست؛ مبدأ باید جدول شاخص و مقصد باید جدول بُعد باشد.")
+    if rel["decision"]!="approved":
+        issues.append("رابطه تأیید مدیر را ندارد.")
+    if json.loads(rel["validation_json"] or "{}").get("status")!="sample_passed":
+        issues.append("آزمون نمونه رابطه موفق و معتبر نیست.")
+    # In a reversed relation, inspect the real source and target key types.
+    a,b=(src,dst) if rel["from_object"]==object_no else (dst,src)
+    if not related_pairs(a,b,pairs):
+        issues.append("نوع کلیدهای رابطه برای اجرای گزارش پشتیبانی نمی‌شود؛ کلید عددی دقیق سازگار و غیرمحاسباتی لازم است.")
+    return issues
+
+
+def _table_issues(table):
+    if not table:
+        return ["دانش معنایی جدول مقصد تعریف نشده است."]
+    issues=[]
+    if table["decision"]!="approved":
+        issues.append("دانش معنایی خود جدول مقصد هنوز تأیید مدیر را ندارد.")
+    if table["role"] not in {"dimension","lookup"}:
+        issues.append("نقش جدول مقصد باید جدول اطلاعات توصیفی یا جدول مرجع باشد.")
+    if not table.get("grain","").strip():
+        issues.append("مفهوم هر ردیف (دانه‌بندی) جدول مقصد خالی است.")
+    return issues
+
+
+def _related_column_issues(c,group,target_keys):
+    issues=_group_issues(c,group)
+    if c["name"] in target_keys:
+        issues.append("ستون کلید رابطه است و برای تفکیک مرتبط مجاز نیست.")
+    return issues
+
+
+def _semantic_entries(db,snapshot_id,object_no,semantic):
+    return {r["column_ordinal"]:semantic._public(r) for r in db.execute(
+        "SELECT * FROM source_semantics WHERE snapshot_id=? AND object_no=?", (snapshot_id,object_no))}
+
+
 def _related_options(db, snapshot_id, object_no, src, rel, semantic):
     """Return checked relation and grouping options, using only local reviewed records."""
-    if (rel["from_object"]!=object_no or rel["to_object"]==object_no or rel["decision"]!="approved"
-            or json.loads(rel["validation_json"] or "{}").get("status")!="sample_passed"):
+    if rel["from_object"]!=object_no:
         return
     dst=semantic._object(db,snapshot_id,rel["to_object"])
     pairs=json.loads(rel["pairs_json"])
-    if not related_pairs(src,dst,pairs):
+    if _relation_issues(src,dst,rel,object_no,pairs):
         return
-    sem={r["column_ordinal"]:semantic._public(r) for r in db.execute(
-        "SELECT * FROM source_semantics WHERE snapshot_id=? AND object_no=?", (snapshot_id,rel["to_object"]))}
+    sem=_semantic_entries(db,snapshot_id,rel["to_object"],semantic)
     table=sem.get(0)
-    if not table or table["decision"]!="approved" or table["role"] not in {"dimension","lookup"} or not table.get("grain","").strip():
+    if _table_issues(table):
         return
+    target_keys={p["target"] for p in pairs}
     for c in dst["columns"]:
         group=sem.get(c["ordinal"])
-        if not can_group(c,group) or c["name"] in {p["target"] for p in pairs}:
+        if _related_column_issues(c,group,target_keys):
             continue
         token=_context_hash({"snapshot":snapshot_id,"relation":rel["id"],"revision":rel["revision"],
                              "table":[table["id"],table["revision"]],
@@ -157,6 +211,39 @@ def _related_options(db, snapshot_id, object_no, src, rel, semantic):
                "title":group["label"],"table":dst["schema"]+"."+dst["name"],
                "column_name":c["name"],"pairs":pairs},dst,c
 
+
+def _diagnose_relation(db,snapshot_id,object_no,src,target_no,rel,semantic,column):
+    dst=semantic._object(db,snapshot_id,target_no)
+    sem=_semantic_entries(db,snapshot_id,target_no,semantic)
+    table=sem.get(0)
+    pairs=json.loads(rel["pairs_json"]) if rel else []
+    direction="outgoing" if rel and rel["from_object"]==object_no else "incoming" if rel else "missing"
+    keys={p["target"] if direction=="outgoing" else p["source"] for p in pairs}
+    issues=_relation_issues(src,dst,rel,object_no,pairs)+_table_issues(table)
+    if dst["kind"]!="table":
+        issues.append("مقصد جدول پایه نیست.")
+    candidates=[]
+    for c in dst["columns"]:
+        group=sem.get(c["ordinal"])
+        if column:
+            if c["name"].casefold()!=column.casefold():
+                continue
+        elif not (group and group["role"] in {"category","status","flag"}):
+            continue
+        problems=_related_column_issues(c,group,keys)
+        candidates.append({"name":c["name"],"ordinal":c["ordinal"],"type":c["type_schema"]+"."+c["type"],
+                           "max_length_bytes":c.get("max_length_bytes"),"semantic_role":group["role"] if group else None,
+                           "semantic_decision":group["decision"] if group else None,
+                           "issues":problems,"eligible":not issues and not problems})
+    candidates.sort(key=lambda c:(not c["eligible"],c["ordinal"]))
+    return {"target":dst["schema"]+"."+dst["name"],"target_object_no":target_no,"relation_id":rel["id"] if rel else None,
+            "direction":direction,"pairs":pairs,"decision":rel["decision"] if rel else None,
+            "validation":json.loads(rel["validation_json"] or "{}").get("status") if rel else None,
+            "table_role":table["role"] if table else None,"table_decision":table["decision"] if table else None,
+            "grain":table.get("grain","") if table else "",
+            "issues":issues,"columns":candidates[:MAX_DIAGNOSTIC_COLUMNS],
+            "columns_truncated":len(candidates)>MAX_DIAGNOSTIC_COLUMNS,
+            "column_not_found":bool(column and not candidates)}
 
 def _column(columns,ordinal):
     if ordinal not in columns:
@@ -341,6 +428,54 @@ class MetricStore:
                 options.append(public)
         return options,False
 
+    def _related_diagnostics(self,db,snapshot_id,object_no,obj,current,target,column):
+        """Bounded, local-only explanation, including pending and reversed paths."""
+        target=(target or "").strip()
+        column=(column or "").strip()
+        result={"target":target,"column":column,"items":[],"total":0,"truncated":False,"message":""}
+        if not current:
+            result["message"]="نسخه فعلی و فعال نیست؛ گزینه مرتبط قابل اجرا نیست."
+            return result
+        target_no=None
+        if column and not target:
+            result["message"]="برای بررسی نام ستون، ابتدا نام جدول مقصد را وارد کنید."
+            return result
+        if target:
+            matches=db.execute("""SELECT object_no FROM source_catalog_objects WHERE snapshot_id=?
+                AND (lower(schema_name||'.'||object_name)=lower(?) OR lower(object_name)=lower(?)) LIMIT 2""",
+                (snapshot_id,target,target)).fetchall()
+            if len(matches)!=1:
+                result["message"]="جدول مقصد در این کاتالوگ یافت نشد." if not matches else "نام جدول مبهم است؛ نام کامل Schema.Table را وارد کنید."
+                return result
+            target_no=matches[0]["object_no"]
+            if target_no==object_no:
+                result["message"]="این جدول خود جدول شاخص است؛ ستون‌های همین جدول از فهرست اصلی انتخاب می‌شوند."
+                return result
+        rels=[]
+        if _approved_relations_exist(db):
+            where="snapshot_id=? AND (from_object=? OR to_object=?)"
+            params=[snapshot_id,object_no,object_no]
+            if target_no is not None:
+                where+=" AND ((from_object=? AND to_object=?) OR (from_object=? AND to_object=?))"
+                params.extend((object_no,target_no,target_no,object_no))
+            result["total"]=db.execute("SELECT COUNT(*) FROM source_relationships WHERE "+where,params).fetchone()[0]
+            rels=db.execute("SELECT * FROM source_relationships WHERE "+where+
+                " ORDER BY CASE decision WHEN 'approved' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,"
+                " CASE WHEN from_object=? THEN 0 ELSE 1 END,score DESC,id LIMIT ?",
+                (*params,object_no,MAX_DIAGNOSTIC_RELATIONS)).fetchall()
+            result["truncated"]=result["total"]>len(rels)
+        if rels:
+            for rel in rels:
+                other=rel["to_object"] if rel["from_object"]==object_no else rel["from_object"]
+                if other==object_no:
+                    continue
+                result["items"].append(_diagnose_relation(db,snapshot_id,object_no,obj,other,rel,self.semantic,column))
+        elif target_no is not None:
+            result["items"].append(_diagnose_relation(db,snapshot_id,object_no,obj,target_no,None,self.semantic,column))
+        else:
+            result["message"]="هیچ رابطه مستقیم ثبت‌شده‌ای برای جدول شاخص وجود ندارد؛ نام جدول مقصد را برای بررسی وارد کنید."
+        return result
+
     def resolve_related(self,db,snapshot_id,object_no,obj,spec):
         if _approved_relations_exist(db):
             rel=db.execute("""SELECT * FROM source_relationships WHERE snapshot_id=? AND id=?
@@ -351,7 +486,7 @@ class MetricStore:
                         return public,dst,c
         raise SourceConflict("رابطه یا دانش معنایی جدول مقصد دیگر معتبر نیست؛ کاتالوگ و تأییدها را بررسی کنید.")
 
-    def list(self,sid,snapshot_id,object_no):
+    def list(self,sid,snapshot_id,object_no,*,related_target=None,related_column=None):
         with closing(self._connect()) as db,db:
             db.execute("BEGIN")
             snap,current,obj,sem=self._context(db,sid,snapshot_id,object_no)
@@ -359,8 +494,9 @@ class MetricStore:
                             (snapshot_id,object_no))
             metrics=[self._public(r,current,obj,sem) for r in rows]
             related,clipped=self._related(db,snapshot_id,object_no,obj) if current else ([],False)
+            diagnostics=self._related_diagnostics(db,snapshot_id,object_no,obj,current,related_target,related_column)
             return {"snapshot":snap,"current":current,"object_no":object_no,"name":obj["schema"]+"."+obj["name"],"kind":obj["kind"],
-                    "table":sem.get(0),"related_groups":related,"related_groups_truncated":clipped,"columns":[{"ordinal":c["ordinal"],"name":c["name"],"type":c["type_schema"]+"."+c["type"],
+                    "table":sem.get(0),"related_groups":related,"related_groups_truncated":clipped,"related_diagnostics":diagnostics,"columns":[{"ordinal":c["ordinal"],"name":c["name"],"type":c["type_schema"]+"."+c["type"],
                     "can_sum":_type(c) in EXACT_NUMERIC,"can_distinct":_type(c) in DISTINCT_TYPES and (_type(c) not in TEXT_TYPES or c["max_length_bytes"]>0),
                     "can_filter":_type(c) in FILTER_TYPES and (_type(c) not in TEXT_TYPES or c["max_length_bytes"]>0),
                     "can_sign":_type(c) in set(INT_RANGES)|{"decimal","numeric"},
