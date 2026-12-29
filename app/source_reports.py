@@ -5,12 +5,13 @@ There is no SQL text input, AI, or implicit DWH mapping. One direct reviewed
 dimension can be grouped without ever multiplying source rows.
 """
 from contextlib import closing
-from decimal import Decimal
+from decimal import Decimal, localcontext, ROUND_HALF_UP
 from datetime import date, timedelta
 import re
 import json
 import threading
 import time
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator, field_validator
 
@@ -37,7 +38,8 @@ class RelatedGroup(BaseModel):
     expected_context: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
-class CalendarRange(RelatedGroup):
+class DateBounds(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     start: str = Field(max_length=10)
     end: str = Field(max_length=10)
 
@@ -60,6 +62,10 @@ class CalendarRange(RelatedGroup):
         return self
 
 
+class CalendarRange(DateBounds, RelatedGroup):
+    pass
+
+
 class PreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: StrictInt = Field(ge=1, le=2**31-1)
@@ -69,6 +75,8 @@ class PreviewRequest(BaseModel):
 
     related_group: RelatedGroup | None = None
     date_range: CalendarRange | None = None
+    time_group: Literal["month"] | None = None
+    comparison_range: DateBounds | None = None
 
     @model_validator(mode="after")
     def group_revision_required(self):
@@ -76,6 +84,11 @@ class PreviewRequest(BaseModel):
             raise ValueError("Group column and semantic revision must be supplied together")
         if self.related_group is not None and self.group_column is not None:
             raise ValueError("Choose exactly one grouping source")
+        if (self.time_group is not None or self.comparison_range is not None) and self.date_range is None:
+            raise ValueError("Select an approved calendar and date range")
+        if self.time_group is not None and (self.group_column is not None or self.related_group is not None
+                                            or self.comparison_range is not None):
+            raise ValueError("Monthly grouping cannot be combined with another grouping or comparison")
         return self
 
 
@@ -164,19 +177,25 @@ def _valid_day_sql(value,encoding):
             f" AND {day} BETWEEN 1 AND CASE WHEN {month}<=6 THEN 31 ELSE 30 END)")
 
 
-def _calendar_state(obj,calendar,spec):
+def _calendar_state(obj,calendar,spec,comparison=None):
     public,dst,c=calendar
     encoding=public["encoding"]
     bounds=_bounds(spec,encoding)
     joined,_=_dimension_join(obj,dst,public["pairs"],c,alias="cal",day_encoding=encoding)
     token=_day_token(encoding)
-    joined+=f" CROSS JOIN (SELECT {token} AS [start_day], {token} AS [end_day]) AS bounds"
+    bound_columns=f"{token} AS [start_day], {token} AS [end_day]"
     v="cal.[group_value]"
+    included=f"{v} BETWEEN bounds.[start_day] AND bounds.[end_day]"
+    if comparison is not None:
+        bounds.extend(_bounds(comparison,encoding))
+        bound_columns+=f", {token} AS [compare_start], {token} AS [compare_end]"
+        included+=f" OR {v} BETWEEN bounds.[compare_start] AND bounds.[compare_end]"
+    joined+=f" CROSS JOIN (SELECT {bound_columns}) AS bounds"
     # All rows passing the business rules are checked, including outside the selected
     # period: missing/ambiguous dates cannot be silently discarded by a date filter.
     state=(f"CASE WHEN cal.[key_count] IS NULL OR cal.[key_count]>1 OR {v} IS NULL"
            f" OR NOT ({_valid_day_sql(v,encoding)}) THEN 2"
-           f" WHEN {v} BETWEEN bounds.[start_day] AND bounds.[end_day] THEN 1 ELSE 0 END")
+           f" WHEN {included} THEN 1 ELSE 0 END")
     return joined,state,bounds
 
 
@@ -205,7 +224,7 @@ def _following_day(a,b,encoding):
     return m==12 and d in (29,30) and b==(y+1,1,1)
 
 
-def _verify_calendar_range(cursor,calendar,spec):
+def _verify_calendar_range(cursor,calendar,spec,*,months=None):
     public,dst,c=calendar
     encoding=public["encoding"]
     bounds=_bounds(spec,encoding)
@@ -223,11 +242,22 @@ def _verify_calendar_range(cursor,calendar,spec):
         raise SourceConflict("ابتدا یا انتهای بازه در تقویم تأییدشده موجود نیست.")
     if any(not _following_day(a,b,encoding) for a,b in zip(days,days[1:])):
         raise SourceConflict("تقویم در بازه انتخابی روز تکراری یا فاصله دارد؛ گزارش اجرا نشد.")
+    if months is not None:
+        for y,m,_ in days:
+            key=y*100+m
+            months[key]=months.get(key,0)+1
+        if len(months)>MAX_GROUPS:
+            raise SourceConflict("تعداد ماه‌های بازه بیش از ۱۰۰ است؛ بازه کوتاه‌تری انتخاب کنید.")
     return len(days)
 
 
-def compile_preview(obj, definition, group=None, *, dimension=None, calendar=None, date_range=None):
+def compile_preview(obj, definition, group=None, *, dimension=None, calendar=None, date_range=None,
+                    time_group=None, comparison_range=None):
     """Return one SELECT and parameter list; called only after approval checks."""
+    if (time_group or comparison_range is not None) and (calendar is None or date_range is None):
+        raise SourceConflict("برای گزارش زمانی، تقویم و بازه تأییدشده لازم است.")
+    if time_group and (time_group!="month" or group is not None or dimension is not None or comparison_range is not None):
+        raise SourceConflict("تفکیک ماهانه با تفکیک یا مقایسه دیگر قابل ترکیب نیست.")
     # Validate canonical types again before compilation, including old stored definitions.
     p = _definition(MetricEdit(**definition, expected_revision=0), obj)
     cols = {c["ordinal"]: c for c in obj["columns"]}
@@ -250,31 +280,45 @@ def compile_preview(obj, definition, group=None, *, dimension=None, calendar=Non
         return "f." + _quote(c["name"]) + " IN (" + ",".join(placeholders) + ")"
 
     calc = p["calculation"]
-    count = "COUNT_BIG(*)"
     value = None
     if p["value_column"] is not None:
         c = physical(p["value_column"])
         value = "f." + _quote(c["name"])
-    if calc == "count_rows":
-        aggregate = count
-    elif calc == "count_distinct":
-        aggregate = f"COUNT_BIG(DISTINCT {value})"
+
+    def aggregate_set(condition=None):
+        # Each period aggregates independently in the same SQL statement and
+        # grouping/collation. A row in overlapping periods contributes once to each.
+        def masked(expr):
+            return f"CASE WHEN {condition} THEN {expr} END" if condition else expr
+        count=f"COUNT_BIG({masked('1')})" if condition else "COUNT_BIG(*)"
+        nonnull=f"COUNT_BIG({masked(value)})" if value is not None else count
+        if calc == "count_rows":
+            aggregate=count
+        elif calc == "count_distinct":
+            aggregate=f"COUNT_BIG(DISTINCT {masked(value)})"
+        else:
+            typ = _type(c)
+            scale = 4 if typ in {"money", "smallmoney"} else int(c["scale"]) if typ in {"decimal", "numeric"} else 0
+            if not 0 <= scale <= 38:
+                raise SourceConflict("مقیاس مبلغ معتبر نیست.")
+            # Widen before negation and SUM, preserving the source fractional digits.
+            amount = f"CAST({value} AS decimal(38,{scale}))"
+            if calc == "signed_sum":
+                sign = p["sign"]
+                positive = membership(sign["column"], sign["positive"])
+                amount = f"CASE WHEN {positive} THEN {amount} ELSE -{amount} END"
+            aggregate=f"SUM({masked(amount)})"
+        return aggregate,count,nonnull
+
+    if comparison_range is not None:
+        first=aggregate_set("cal.[group_value] BETWEEN bounds.[start_day] AND bounds.[end_day]")
+        second=aggregate_set("cal.[group_value] BETWEEN bounds.[compare_start] AND bounds.[compare_end]")
     else:
-        typ = _type(c)
-        scale = 4 if typ in {"money", "smallmoney"} else int(c["scale"]) if typ in {"decimal", "numeric"} else 0
-        if not 0 <= scale <= 38:
-            raise SourceConflict("مقیاس مبلغ معتبر نیست.")
-        # Widen before negation and SUM, avoiding bigint/int/ money overflow;
-        # decimal(38,s) preserves the source fractional digits.
-        amount = f"CAST({value} AS decimal(38,{scale}))"
-        if calc == "signed_sum":
-            sign = p["sign"]
-            positive = membership(sign["column"], sign["positive"])
-            amount = f"CASE WHEN {positive} THEN {amount} ELSE -{amount} END"
-        aggregate = f"SUM({amount})"
+        first=aggregate_set()
+        second=None
     calendar_join,period_state="",None
     if calendar is not None:
-        calendar_join,period_state,bounds=_calendar_state(obj,calendar,date_range)
+        calendar_join,period_state,bounds=_calendar_state(obj,calendar,date_range,comparison_range)
         params.extend(bounds)  # textual SELECT parameters precede JOIN, then WHERE
     conditions = [membership(x["column"], x["values"]) for x in p["conditions"]]
     if p["sign"]:
@@ -292,9 +336,16 @@ def compile_preview(obj, definition, group=None, *, dimension=None, calendar=Non
     if period_state:
         joined+=calendar_join
         conditions.append("("+period_state+")<>0")
+    if time_group=="month":
+        # The approved day encoding is the authority for month/year. No name or
+        # unapproved auxiliary month column is used, and year is never discarded.
+        day="cal.[group_value]"
+        month=f"(YEAR({day})*100+MONTH({day}))" if calendar[0]["encoding"]=="gregorian_date" else f"({day}/100)"
+        grouping=f"CASE WHEN ({period_state})=1 THEN {month} END"
     selected = ([grouping + " AS [group_value]"] if grouping else []) + [
-        aggregate + " AS [metric_value]", count + " AS [matched_rows]",
-        (f"COUNT_BIG({value})" if value is not None else count) + " AS [non_null_rows]"]
+        expr+" AS ["+alias+"]" for expr,alias in zip(first,("metric_value","matched_rows","non_null_rows"))]
+    if second is not None:
+        selected += [expr+" AS ["+alias+"]" for expr,alias in zip(second,("compare_value","compare_matched_rows","compare_non_null_rows"))]
     if state:
         selected.append(state + " AS [relationship_state]")
     if period_state:
@@ -351,6 +402,24 @@ def _group_value(value):
     return _number(value)
 
 
+def _comparison_values(baseline,current):
+    """Fixed-point differences; percentage only for a strictly positive baseline."""
+    if baseline is None or current is None:
+        return None,None
+    with localcontext() as ctx:
+        # SQL decimal(38,s) and bigint can differ in scale; leave ample exact
+        # precision for subtraction, ratios and rounding without default 28-digit loss.
+        ctx.prec=100
+        base,now=Decimal(baseline),Decimal(current)
+        delta=now-base
+        growth=((delta/base)*100).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP) if base>0 else None
+        return _number(delta),_number(growth)
+
+
+def _empty_aggregate(calculation):
+    return (0 if calculation in {"count_rows","count_distinct"} else None,0,0)
+
+
 class SourcePreview:
     def __init__(self, sources):
         self.sources = sources
@@ -379,6 +448,10 @@ class SourcePreview:
             if spec.date_range is not None:
                 calendar=self.metrics.resolve_calendar(db,snap_id,object_no,obj,spec.date_range)
                 _bounds(spec.date_range,calendar[0]["encoding"])
+                if spec.comparison_range is not None:
+                    _bounds(spec.comparison_range,calendar[0]["encoding"])
+                if spec.time_group=="month":
+                    group_label="ماه شمسی" if calendar[0]["encoding"]=="jalali_yyyymmdd" else "ماه میلادی"
             source = self.sources._row(db, sid)
             if source["last_test_status"] != "connected":
                 raise SourceConflict("ابتدا آزمون اتصال همین نسخه منبع را با موفقیت انجام دهید.")
@@ -393,10 +466,15 @@ class SourcePreview:
             source, password = self.sources.connection_profile(sid, allow_untrusted=allow_untrusted, require_test=True)
             if source["revision"] != snap["source_revision"]:
                 raise SourceConflict("منبع در حین آماده‌سازی تغییر کرد؛ دوباره بررسی کنید.")
-            sql, params = compile_preview(obj, p, spec.group_column, dimension=dimension,calendar=calendar,date_range=spec.date_range)
-            grouped = spec.group_column is not None or dimension is not None
+            sql, params = compile_preview(obj, p, spec.group_column, dimension=dimension,calendar=calendar,date_range=spec.date_range,
+                                          time_group=spec.time_group,comparison_range=spec.comparison_range)
+            comparing=spec.comparison_range is not None
+            monthly=spec.time_group=="month"
+            grouped = spec.group_column is not None or dimension is not None or monthly
             limit = MAX_GROUPS if grouped else (2 if calendar is not None else 1)
             calendar_days=None
+            compare_days=None
+            months={} if monthly else None
             # Recheck just before the live operation (and discard results if changed during it).
             self._checked(sid, snap_id, object_no, metric_id, spec)
             try:
@@ -408,7 +486,9 @@ class SourcePreview:
                             _verify_metadata(cursor, dimension[1])
                         if calendar is not None:
                             _verify_metadata(cursor,calendar[1])
-                            calendar_days=_verify_calendar_range(cursor,calendar,spec.date_range)
+                            calendar_days=_verify_calendar_range(cursor,calendar,spec.date_range,months=months)
+                            if comparing:
+                                compare_days=_verify_calendar_range(cursor,calendar,spec.comparison_range)
                         raw = cursor.execute(sql, *params).fetchmany(limit+1)
             except SourceConflict:
                 raise
@@ -419,21 +499,30 @@ class SourcePreview:
             if len(raw) > limit:
                 raise SourceConflict("تعداد گروه‌ها بیش از ۱۰۰ است؛ پیش‌نمایش ناقص نمایش داده نمی‌شود.")
             if calendar is not None:
-                width=(4 if grouped else 3)+(1 if dimension is not None else 0)+1
+                width=(4 if grouped else 3)+(3 if comparing else 0)+(1 if dimension is not None else 0)+1
                 if any(len(r)!=width or type(r[-1]) is not int or r[-1] not in (1,2) for r in raw):
                     raise PreviewUnavailable("وضعیت تاریخ گزارش خارج از انتظار است.")
                 if any(r[-1]==2 for r in raw):
                     raise SourceConflict("تاریخ بعضی ردیف‌های مشمول نامعتبر، بدون تطبیق یا چندتطبیقی است؛ گزارش بدون حذف پنهانی ردیف متوقف شد.")
                 raw=[tuple(r[:-1]) for r in raw]
                 if not grouped and not raw:
-                    raw=[(0 if metric["calculation"] in {"count_rows","count_distinct"} else None,0,0)]
+                    empty=_empty_aggregate(metric["calculation"])
+                    raw=[empty+empty if comparing else empty]
             if not grouped and len(raw) != 1:
                 raise PreviewUnavailable("نتیجه تجمیع خارج از انتظار است.")
             if dimension is not None:
-                if any(len(r)!=5 or type(r[4]) is not int or r[4] not in (0,1,2) for r in raw):
+                if any(len(r)!=(8 if comparing else 5) or type(r[-1]) is not int or r[-1] not in (0,1,2) for r in raw):
                     raise PreviewUnavailable("وضعیت اتصال گروه‌ها خارج از انتظار است.")
-                if any(r[4]==2 for r in raw):
+                if any(r[-1]==2 for r in raw):
                     raise SourceConflict("برای بعضی ردیف‌های مشمول، بیش از یک کلید مقصد تطبیق دارد؛ گزارش برای جلوگیری از تکرار مبلغ متوقف شد. رابطه و یکتایی کلید مقصد را بررسی کنید.")
+            if monthly:
+                seen={}
+                for r in raw:
+                    if type(r[0]) is not int or r[0] not in months or r[0] in seen:
+                        raise PreviewUnavailable("ماه خروجی با روزهای بررسی‌شده تقویم سازگار نیست.")
+                    seen[r[0]]=r
+                # Preserve all months in the verified range, even without activity.
+                raw=[seen.get(key,(key,)+_empty_aggregate(metric["calculation"])) for key in sorted(months)]
             rows = []
             for r in raw:
                 offset = 1 if grouped else 0
@@ -441,7 +530,15 @@ class SourcePreview:
                       "value": _number(r[offset]), "matched_rows": _number(r[offset+1]),
                       "non_null_rows": _number(r[offset+2])}
                 if dimension is not None:
-                    item["relation_status"]="matched" if r[4]==1 else "unmatched"
+                    item["relation_status"]="matched" if r[-1]==1 else "unmatched"
+                if monthly:
+                    item["group"]=f"{r[0]//100:04d}/{r[0]%100:02d}"
+                    item["calendar_days"]=months[r[0]]
+                if comparing:
+                    item["comparison_value"]=_number(r[offset+3])
+                    item["comparison_matched_rows"]=_number(r[offset+4])
+                    item["comparison_non_null_rows"]=_number(r[offset+5])
+                    item["change"],item["growth_percent"]=_comparison_values(item["value"],item["comparison_value"])
                 rows.append(item)
             return {"metric_id":metric_id,"label":metric["label"],"unit":metric["unit"],
                     "calculation":metric["calculation"],"metric_revision":metric["revision"],
@@ -452,6 +549,11 @@ class SourcePreview:
                     "date_range": ({"start":spec.date_range.start,"end":spec.date_range.end,
                         "days":calendar_days,"encoding":calendar[0]["encoding"],"table":calendar[0]["table"],
                         "column_name":calendar[0]["column_name"],"pairs":calendar[0]["pairs"]} if calendar is not None else None),
+                    "time_group":spec.time_group,
+                    "comparison_range":({"start":spec.comparison_range.start,"end":spec.comparison_range.end,
+                         "days":compare_days,"equal_days":compare_days==calendar_days,
+                         "overlap":max(spec.date_range.start,spec.comparison_range.start)<=min(spec.date_range.end,spec.comparison_range.end)}
+                         if comparing else None),
                     "executed_at":int(time.time()),"local_tls_test":source["trust_server_certificate"],
                     "rows":rows}
         finally:

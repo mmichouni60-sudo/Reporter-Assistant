@@ -297,3 +297,22 @@ class SourceApiTests(TestCase):
             self.assertEqual(self.client.post(path,json=body,headers=HEADERS).status_code,403)
         events=audit_store().list()["events"]
         self.assertNotIn("1405/01/01",str(events))
+
+    def test_calendar_month_and_compare_contract(self):
+        self.login()
+        path="/api/data-sources/"+"a"*32+"/catalog/"+"b"*32+"/objects/1/metrics/"+"c"*32+"/preview"
+        body={"expected_revision":2,"expected_context":"d"*64,
+              "date_range":{"relation_id":"e"*32,"column":3,"expected_context":"f"*64,
+                            "start":"1404/01/01","end":"1404/09/22"}}
+        compare={"start":"۱۴۰۵/۰۱/۰۱","end":"14050922"}
+        with patch("app.source_api.SourcePreview.run",return_value={"rows":[]}) as run:
+            self.assertEqual(self.client.post(path,json=body|{"time_group":"month","comparison_range":compare},headers=HEADERS).status_code,422)
+            self.assertEqual(self.client.post(path,json=body|{"comparison_range":compare|{"sql":"SELECT 1"}},headers=HEADERS).status_code,422)
+            run.assert_not_called()
+            self.assertEqual(self.client.post(path,json=body|{"time_group":"month"},headers=HEADERS).status_code,200)
+            self.assertEqual(run.call_args.args[-1].time_group,"month")
+            self.assertEqual(self.client.post(path,json=body|{"comparison_range":compare},headers=HEADERS).status_code,200)
+            self.assertEqual(run.call_args.args[-1].comparison_range.start,"1405/01/01")
+            self.login("viewer")
+            self.assertEqual(self.client.post(path,json=body|{"comparison_range":compare},headers=HEADERS).status_code,403)
+        self.assertNotIn("1405/01/01",str(audit_store().list()["events"]))

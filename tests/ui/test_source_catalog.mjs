@@ -42,6 +42,7 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
                 const expected={expected_revision:2,expected_context:'review-token',group_column:null,group_revision:null,
                     related_group:{relation_id:'r1',column:2,expected_context:'dimension-token'}};
                 if(body.date_range)expected.date_range={relation_id:'r2',column:2,expected_context:'calendar-token',start:'۱۴۰۵/۰۱/۰۱',end:'1405/09/22'};
+                if(body.comparison_range)expected.comparison_range={start:'۱۴۰۴/۰۱/۰۱',end:'1404/09/21'};
                 assert.deepEqual(body,expected);
                 data={label:'فروش خالص',unit:'ریال',source_name:'DWH',table:'sale.Invoice',catalog_version:1,group_label:'گروه کالا',calculation:'signed_sum',
                     related_table:'sale.Product',related_pairs:[{source:'Product_ID',target:'ID'}],executed_at:1760000000,local_tls_test:false,
@@ -50,6 +51,17 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
                           {group:'ابزار',value:'30',matched_rows:'1',non_null_rows:'1',relation_status:'matched'}]};
                 if(body.date_range)data.date_range={start:'1405/01/01',end:'1405/09/22',days:268,encoding:'jalali_yyyymmdd',
                     table:'sale.Calendar',column_name:'PersianDay',pairs:[{source:'Date_ID',target:'ID'}]};
+                if(body.comparison_range){
+                    data.comparison_range={start:'1404/01/01',end:'1404/09/21',days:267,equal_days:false,overlap:false};
+                    for(const r of data.rows)Object.assign(r,{comparison_value:'60',comparison_matched_rows:'2',comparison_non_null_rows:'2',change:'30',growth_percent:'100.00'});
+                }
+            }else if(body.time_group==='month'){
+                assert.deepEqual(body,{expected_revision:2,expected_context:'review-token',group_column:null,group_revision:null,time_group:'month',
+                    date_range:{relation_id:'r2',column:2,expected_context:'calendar-token',start:'۱۴۰۵/۰۱/۰۱',end:'1405/09/22'}});
+                data={label:'فروش خالص',unit:'ریال',source_name:'DWH',table:'sale.Invoice',catalog_version:1,group_label:'ماه شمسی',calculation:'signed_sum',
+                    executed_at:1760000000,local_tls_test:false,time_group:'month',
+                    date_range:{start:'1405/01/01',end:'1405/09/22',days:268,encoding:'jalali_yyyymmdd',table:'sale.Calendar',column_name:'PersianDay',pairs:[{source:'Date_ID',target:'ID'}]},
+                    rows:[{group:'1405/01',calendar_days:31,value:null,matched_rows:'0',non_null_rows:'0'}]};
             }else{
                 assert.deepEqual(body,{expected_revision:2,expected_context:'review-token',group_column:3,group_revision:4});
                 data={label:'فروش خالص',unit:'ریال',source_name:'DWH',table:'sale.Invoice',catalog_version:1,group_label:'وضعیت',calculation:'signed_sum',
@@ -200,6 +212,32 @@ test('administrator opens catalog, scans, searches and sees columns',async()=>{
     await preview.children[4].fire('click');
     assert.match(result.children[3].textContent,/1405\/01\/01 تا 1405\/09\/22/);
     await start.fire('input');assert.equal(result.children.length,0);
+    const compare=calendarFields.children[3].children[0];
+    const compareStart=calendarFields.children[4].children[0],compareEnd=calendarFields.children[5].children[0];
+    assert.equal(compare.disabled,false);
+    assert.equal(calendarFields.children[4].hidden,true);
+    compare.checked=true;await compare.fire('change');
+    assert.equal(calendarFields.children[4].hidden,false);
+    await preview.children[4].fire('click');
+    assert.match(preview.children[5].textContent,/دوره دوم/);
+    compareStart.value='۱۴۰۴/۰۱/۰۱';compareEnd.value='1404/09/21';
+    await preview.children[4].fire('click');
+    assert.match(result.children[4].textContent,/دوره دوم: 1404\/01\/01/);
+    assert.match(result.children[5].textContent,/طول دو دوره برابر نیست/);
+    const comparisonTable=result.children[6].children[0];
+    assert.match(comparisonTable.children[0].children[0].children[4].textContent,/رشد/);
+    assert.equal(comparisonTable.children[1].children[2].children[4].textContent,'۱۰۰٫۰۰');
+    group.value='calendar-month';await group.fire('change');
+    assert.equal(compare.checked,false);assert.equal(compare.disabled,true);
+    assert.equal(calendarFields.children[4].hidden,true);
+    await preview.children[4].fire('click');
+    assert.match(result.children[0].textContent,/ماه شمسی/);
+    const monthTable=result.children[3].children[0];
+    assert.equal(monthTable.children[1].children[0].children[0].textContent,'1405/01');
+    assert.equal(monthTable.children[1].children[0].children[1].textContent,'۳۱');
+    assert.equal(monthTable.children[1].children[0].children[2].textContent,'—');
+    calendar.value='';await calendar.fire('change');await preview.children[4].fire('click');
+    assert.match(preview.children[5].textContent,/برای تفکیک ماهانه/);
     const diagnostic=preview.children.at(-1);
     assert.match(diagnostic.children[0].textContent,/چرا گزینه تفکیک/);
     const diagnosticFields=diagnostic.children[2];

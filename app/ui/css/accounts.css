@@ -69,3 +69,5 @@ body[data-role=viewer] [data-analyst-only]{display:none!important}
 #metric-section .metric-calendar label:first-child{flex-basis:100%;max-width:none}
 .metric-calendar .hint{flex-basis:100%}
 .metric-calendar input{margin-top:4px}
+#metric-section .metric-calendar .inline-check{display:flex;flex-basis:100%;max-width:none;gap:8px;align-items:center}
+#metric-section .metric-calendar .inline-check input{width:auto;margin:0}
