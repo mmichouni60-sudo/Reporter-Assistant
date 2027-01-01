@@ -335,3 +335,48 @@ class SourceApiTests(TestCase):
             self.login("viewer")
             self.assertEqual(self.client.post(path,json=body,headers=HEADERS).status_code,403)
         self.assertNotIn("f"*64,str(audit_store().list()["events"]))
+
+    def test_learned_admin_plan_and_single_use_run(self):
+        from app.learned_reports import Prepared, PendingPlans
+        from types import SimpleNamespace
+        q="فروش خالص از 1405/01/01 تا 1405/09/22"
+        path="/api/assistant/learned"
+        body={"source_id":"a"*32,"question":q}
+        account_store().create("analyst","Analyst",PASSWORD,"analyst")
+        account_store().create("admin2","Admin2",PASSWORD,"admin")
+        shared=PendingPlans()
+        p=Prepared(SimpleNamespace(),SimpleNamespace(metric={"id":"b"*32}),None,{"metric":"فروش خالص"})
+        with patch("app.learned_api.pending",shared),patch("app.learned_api.prepare",return_value=p) as plan,patch.object(Prepared,"run",return_value={"rows":[{"value":"SECRET_RESULT"}]}) as run:
+            self.assertEqual(self.client.get(path+"/sources").status_code,401)
+            for role in ("viewer","analyst"):
+                self.login(role)
+                self.assertEqual(self.client.get(path+"/sources").status_code,403)
+                self.assertEqual(self.client.post(path+"/plan",headers=HEADERS,json=body).status_code,403)
+            self.login()
+            self.assertEqual(self.client.get(path+"/sources").json(),{"sources":[]})
+            self.assertEqual(self.client.post(path+"/plan",json=body).status_code,403)
+            bad=self.client.post(path+"/plan",headers=HEADERS,json=body|{"sql":"SELECT SECRET"})
+            self.assertEqual(bad.status_code,422);self.assertNotIn("SECRET",bad.text)
+            plan.assert_not_called()
+            result=self.client.post(path+"/plan",headers=HEADERS,json=body)
+            self.assertEqual(result.status_code,200,result.text)
+            data=result.json();self.assertEqual(data["status"],"needs_confirmation")
+            self.assertEqual(plan.call_args.args[0],q)
+            run.assert_not_called()
+            token={"token":data["token"]}
+            self.login("admin2")
+            self.assertEqual(self.client.post(path+"/run",headers=HEADERS,json=token).status_code,409)
+            self.login("admin")
+            self.assertEqual(self.client.post(path+"/run",json=token).status_code,403)
+            self.assertEqual(self.client.post(path+"/run",headers=HEADERS,json=token|{"source_id":"a"*32}).status_code,422)
+            run.assert_not_called()
+            result=self.client.post(path+"/run",headers=HEADERS,json=token)
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(result.json()["report"]["rows"][0]["value"],"SECRET_RESULT")
+            self.assertEqual(self.client.post(path+"/run",headers=HEADERS,json=token).status_code,409)
+            run.assert_called_once()
+        events=audit_store().list()["events"]
+        self.assertTrue(any(e["action"]=="learned_plan" and e["target_id"]=="a"*32 and e["outcome"]=="success" for e in events))
+        self.assertTrue(any(e["action"]=="learned_run" and e["target_id"]=="b"*32 and e["outcome"]=="success" for e in events))
+        for secret in (q,token["token"],"SECRET_RESULT","SELECT SECRET"):
+            self.assertNotIn(secret,str(events))

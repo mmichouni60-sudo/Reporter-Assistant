@@ -11,7 +11,7 @@ def models():
     fallback = os.getenv("OPENAI_FALLBACK_MODEL", "").strip()
     return list(dict.fromkeys(m for m in (primary, fallback) if m))
 
-def request_plan(client, **kwargs):
+def request_plan(client, *, validator=None, **kwargs):
     candidates = models()
     if not candidates:
         raise HTTPException(503, "مدل هوش مصنوعی تنظیم نشده است")
@@ -19,7 +19,9 @@ def request_plan(client, **kwargs):
         try:
             response = client.responses.create(model=model, **kwargs)
             plan = json.loads(response.output_text)
-            if not isinstance(plan, dict) or any(not isinstance(plan.get(k), str) for k in ("sql", "title", "chart", "clarification")) or plan["chart"] not in {"table", "bar", "line", "none"}:
+            if validator is not None:
+                plan = validator(plan)
+            elif not isinstance(plan, dict) or any(not isinstance(plan.get(k), str) for k in ("sql", "title", "chart", "clarification")) or plan["chart"] not in {"table", "bar", "line", "none"}:
                 raise ValueError("Invalid plan")
             return plan, model
         except Exception as exc:
@@ -38,3 +40,4 @@ def request_plan(client, **kwargs):
             else:
                 detail = "پردازش هوش مصنوعی ناموفق بود؛ لاگ سرور را بررسی کنید."
             raise HTTPException(502, detail) from exc
+

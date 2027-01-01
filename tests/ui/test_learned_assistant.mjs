@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+class Element {
+    constructor(){this.value='';this.textContent='';this.disabled=false;this.hidden=true;this.children=[];this.listeners={}}
+    append(...children){this.children.push(...children)}
+    replaceChildren(...children){this.children=children}
+    addEventListener(name,fn){this.listeners[name]=fn}
+    setAttribute(){}
+    async fire(name){return this.listeners[name]?.({preventDefault(){}})}
+}
+const ids=['learned-panel','learned-source','learned-refresh','learned-form','learned-question','learned-send','learned-status','learned-review','learned-output'];
+const date_range={start:'1405/01/01',end:'1405/09/22',days:268,encoding:'jalali_yyyymmdd'};
+const raw={label:'فروش خالص',group_label:'ماه، گروه کالا',calculation:'signed_sum',unit:'ریال',source_name:'DWH',table:'sale.Fact_Invoice',catalog_version:1,
+    date_range,time_group:'month',group_columns:[{label:'ماه شمسی',kind:'month'},{label:'گروه کالا',kind:'related'}],
+    rows:[{groups:[{value:'1405/01'},{value:'ابزار',relation_status:'matched'}],calendar_days:31,value:'9007199254740993.000001',matched_rows:'5',non_null_rows:'5'},
+          {groups:[{value:'1405/02'},{value:null,relation_status:'unmatched'}],calendar_days:31,value:null,matched_rows:'1',non_null_rows:'0'}]};
+test('admin learned conversation reviews a plan before executing and keeps exact numbers',async()=>{
+    const els=Object.fromEntries(ids.map(id=>[id,new Element()]));
+    const requests=[];
+    globalThis.document={body:{dataset:{authMode:'users',role:'admin'}},getElementById:id=>els[id],createElement:()=>new Element()};
+    globalThis.window={location:{replace(){}}};
+    const review={source:'DWH',catalog_version:1,metric:'فروش خالص',unit:'ریال',grain:'خط فاکتور',
+        formula:'جمع مبلغ منهای برگشت',conditions:['وضعیت ۲ و ۱۱'],
+        groupings:[{label:'ماه شمسی',path:'تقویم'},{label:'گروه کالا',path:'کالا'}],
+        calendar:{label:'تاریخ شمسی',encoding:'jalali_yyyymmdd',path:'تاریخ',pairs:[{source:'DateID',target:'ID'}]},
+        ranges:[date_range],local_tls:true};
+    let planCount=0;
+    globalThis.fetch=async(url,opts)=>{
+        const body=opts.body?JSON.parse(opts.body):null;
+        requests.push({url,body});assert.equal(opts.headers['x-reporter-request'],'1');
+        let data;
+        if(url.endsWith('/sources'))data={sources:[{id:'source1',name:'DWH'}]};
+        else if(url.endsWith('/plan')){planCount++;data=planCount===3?{status:'needs_clarification',message:'تاریخ را مشخص کنید.'}:{status:'needs_confirmation',token:'token'+planCount,review}}
+        else if(url.endsWith('/run'))data={status:'ok',report:raw};
+        else throw Error(url);
+        return {ok:true,json:async()=>data};
+    };
+    const {learnedTable}=await import('../../app/ui/js/learned-assistant.js?learned-test=1');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(els['learned-panel'].hidden,false);
+    const source=els['learned-source'],q=els['learned-question'],form=els['learned-form'],plan=els['learned-review'];
+    assert.equal(source.children[1].textContent,'DWH');
+    source.value='source1';await source.fire('change');
+    q.value='فروش خالص دوره یادشده';await form.fire('submit');
+    assert.deepEqual(requests[1].body,{source_id:'source1',question:q.value});
+    assert.equal(requests.length,2);assert.match(plan.children[0].textContent,/بررسی برنامه/);
+    const obsolete=plan.children.at(-2);
+    q.value='سؤال جدید';await q.fire('input');await obsolete.fire('click');
+    assert.equal(requests.length,2);assert.equal(plan.children.length,0);
+    await form.fire('submit');
+    const confirm=plan.children.at(-2);await confirm.fire('click');
+    assert.deepEqual(requests.at(-1).body,{token:'token2'});assert.equal(requests.at(-1).url,'/api/assistant/learned/run');
+    assert.equal(confirm.disabled,true);assert.match(els['learned-status'].textContent,/اجرا شد/);
+    assert.ok(els['learned-output'].children.length>3);
+    await confirm.fire('click');assert.equal(requests.length,4);
+    const report=learnedTable(raw);
+    assert.equal(report.rows[0]['فروش خالص (ریال)'],'9007199254740993.000001');
+    assert.equal(report.rows[1]['گروه کالا'],'بدون تطبیق در جدول مقصد');
+    assert.equal(report.rows[1]['فروش خالص (ریال)'],null);
+    const {filterReport}=await import('../../app/ui/js/report-view.js?v=20261218-view1');
+    assert.equal(filterReport(report,{numericColumn:'فروش خالص (ریال)',min:'9007199254740993.000001'}).report.rows.length,1);
+    await form.fire('submit');assert.match(els['learned-status'].textContent,/تاریخ/);
+    assert.equal(plan.children.length,0);
+});
+
+test('analyst and legacy do not initialize pilot UI',async()=>{
+    for(const [mode,role] of [['users','analyst'],['legacy','legacy']]){
+        const els=Object.fromEntries(ids.map(id=>[id,new Element()]));
+        globalThis.document={body:{dataset:{authMode:mode,role}},getElementById:id=>els[id],createElement:()=>new Element()};
+        globalThis.fetch=async()=>{throw Error('unexpected request')};
+        await import('../../app/ui/js/learned-assistant.js?role='+role);
+        assert.equal(els['learned-panel'].hidden,true);
+    }
+});

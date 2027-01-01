@@ -23,6 +23,9 @@ ROUTES = (
     ("POST", r"/api/users", "user_create"), ("PUT", r"/api/users/([^/]+)", "user_update"),
     ("POST", r"/api/users/([^/]+)/password", "user_reset"),
     ("POST", r"/api/assistant/ask", "report_run"),
+    ("GET", r"/api/assistant/learned/sources", "learned_sources"),
+    ("POST", r"/api/assistant/learned/plan", "learned_plan"),
+    ("POST", r"/api/assistant/learned/run", "learned_run"),
     ("GET", r"/api/reports/history", "report_list"),
     ("GET", r"/api/reports/history/([^/]+)", "report_read"),
     ("POST", r"/api/reports/history/([^/]+)/open", "report_open"),
@@ -58,6 +61,7 @@ ROUTES = (
 )
 ROUTES = tuple((method, re.compile(pattern), action) for method, pattern, action in ROUTES)
 HEAVY = {"report_run": ("report", 12), "report_rerun": ("report", 12),
+         "learned_plan": ("report", 12), "learned_run": ("metric_preview", 6),
          "monthly_sales": ("dashboard", 30), "dashboard": ("dashboard", 30),
          "export_xlsx": ("export", 30), "diagnostics": ("diagnostics", 30), "source_test": ("source_test", 12), "catalog_scan": ("catalog_scan", 3), "relationship_generate": ("relationship_generate", 3),
          "relationship_validate": ("relationship_validate", 6), "semantic_generate": ("semantic_generate", 3), "metric_preview": ("metric_preview", 6)}
@@ -148,7 +152,7 @@ def body_limit(action):
         return 64 * 1024
     if action == "export_xlsx":
         return 4 * 1024 * 1024
-    if action in ("login", "logout", "password_change", "user_create", "user_update", "user_reset", "source_create", "source_update", "source_test", "catalog_scan", "relationship_generate", "relationship_manual", "relationship_validate", "relationship_decide", "semantic_generate", "semantic_edit", "semantic_decide", "metric_create", "metric_edit", "metric_decide", "metric_preview"):
+    if action in ("login", "logout", "password_change", "user_create", "user_update", "user_reset", "source_create", "source_update", "source_test", "catalog_scan", "relationship_generate", "relationship_manual", "relationship_validate", "relationship_decide", "semantic_generate", "semantic_edit", "semantic_decide", "metric_create", "metric_edit", "metric_decide", "metric_preview", "learned_plan", "learned_run"):
         return 16 * 1024
     return 256 * 1024
 

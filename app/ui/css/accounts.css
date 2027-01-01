@@ -78,3 +78,16 @@ body[data-role=viewer] [data-analyst-only]{display:none!important}
 @media(min-width:900px){.metric-groupings{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:8px}}
 #metric-section .metric-preview-result th:first-child,#metric-section .metric-preview-result td:first-child{position:sticky;inset-inline-start:0;background:#fff;z-index:1;box-shadow:-1px 0 #dce3ed;max-width:220px;white-space:normal}
 #metric-section .metric-preview-result th:first-child{background:#e8eef8;z-index:2}
+
+/* Learned reports are visibly separate from the legacy conversation. */
+#learned-panel[hidden]{display:none!important}
+#learned-panel{border-top:3px solid #2563eb}
+#learned-panel h2{font-size:19px;margin:0 0 8px}
+#learned-panel p{overflow-wrap:anywhere}
+#learned-form{border:0;padding:0;margin:12px 0}
+#learned-source{font:inherit;padding:9px;max-width:100%;min-width:min(100%,200px);border:1px solid #aab9ca;border-radius:7px;background:#fff;color:#172338}
+#learned-review:not(:empty),#learned-output:not(:empty){margin-top:16px;padding:14px;border:1px solid #dce3ed;border-radius:10px;background:#f8fafc}
+#learned-review h3,#learned-output h3{margin:0 0 9px}
+#learned-review p{margin:6px 0}
+#learned-output th:first-child,#learned-output td:first-child{position:sticky;inset-inline-start:0;background:#fff;z-index:1;box-shadow:-1px 0 #dce3ed;white-space:normal;max-width:220px}
+#learned-output th:first-child{background:#e8eef8;z-index:2}
