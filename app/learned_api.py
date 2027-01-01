@@ -1,5 +1,9 @@
 """Separate admin-only pilot endpoints; existing assistant and history unchanged."""
-from fastapi import APIRouter, Depends, HTTPException, Request
+import logging
+import sqlite3
+from fastapi import APIRouter, Depends, HTTPException, Request, Query, Path, Response
+from app.learned_history import learned_history, restore_plan
+from app.report_export import LearnedExportReport, make_xlsx
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.access_control import require
@@ -49,4 +53,69 @@ def run_learned(spec: ConfirmInput,request: Request,principal: Principal=Depends
     plan=operation(lambda _:pending.take(principal.id,spec.token))
     request.state.audit_target=plan.candidate.metric["id"]
     report=operation(lambda store:plan.run(store,allow_untrusted=local_tls_allowed(request)))
-    return {"status":"ok","report":report}
+    storage={"status":"unavailable"}
+    try:
+        history=learned_history(principal.id)
+        saved=history.save_run(plan,report)
+        storage={"status":"saved",**saved}
+        if plan.replay_id is not None:
+            history.record_rerun(plan.replay_id)
+    except (OSError,sqlite3.Error,ValueError,KeyError,AttributeError) as exc:
+        logging.getLogger("uvicorn.error").warning("Learned history save failed: %s",type(exc).__name__)
+    return {"status":"ok","report":report,"history_storage":storage}
+
+
+def archive_operation(fn):
+    try:
+        return fn()
+    except (OSError,sqlite3.Error,ValueError) as exc:
+        logging.getLogger("uvicorn.error").warning("Learned history operation failed: %s",type(exc).__name__)
+        raise HTTPException(503,"تاریخچه گزارش‌های منابع در دسترس نیست.") from exc
+
+
+def require_entry(entry):
+    if entry is None:
+        raise HTTPException(404,"گزارش یافت نشد.")
+    return entry
+
+
+@router.get("/history")
+def list_history(limit: int=Query(25,ge=1,le=100),
+                 before_id: int|None=Query(None,ge=1,le=2**63-1),
+                 principal: Principal=Depends(pilot_admin)):
+    return archive_operation(lambda:learned_history(principal.id).list(limit,before_id))
+
+
+@router.post("/history/{report_id}/open")
+def open_history(request: Request,report_id: int=Path(ge=1,le=2**63-1),
+                 principal: Principal=Depends(pilot_admin)):
+    request.state.audit_target=str(report_id)
+    entry=require_entry(archive_operation(lambda:learned_history(principal.id).open(report_id)))
+    # Stored technical plan stays server-side.
+    entry["report"].pop("report_state",None)
+    return entry
+
+
+@router.post("/history/{report_id}/replan")
+def replan_history(request: Request,report_id: int=Path(ge=1,le=2**63-1),
+                   principal: Principal=Depends(pilot_admin)):
+    request.state.audit_target=str(report_id)
+    entry=require_entry(archive_operation(lambda:learned_history(principal.id).get(report_id)))
+    plan=operation(lambda store:restore_plan(store,entry,allow_untrusted=local_tls_allowed(request)))
+    token=operation(lambda _:pending.issue(principal.id,plan))
+    return {"status":"needs_confirmation","token":token,"expires_in":PLAN_TTL,"review":plan.review}
+
+
+@router.delete("/history/{report_id}",status_code=204)
+def delete_history(request: Request,report_id: int=Path(ge=1,le=2**63-1),
+                   principal: Principal=Depends(pilot_admin)):
+    request.state.audit_target=str(report_id)
+    if not archive_operation(lambda:learned_history(principal.id).delete(report_id)):
+        raise HTTPException(404,"گزارش یافت نشد.")
+    return Response(status_code=204)
+
+
+@router.post("/export/xlsx")
+def export_learned(report: LearnedExportReport,principal: Principal=Depends(pilot_admin)):
+    return Response(make_xlsx(report),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition":'attachment; filename="learned-report.xlsx"',"Cache-Control":"no-store"})

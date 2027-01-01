@@ -228,6 +228,65 @@ class LearnedReportTests(TestCase):
             with self.assertRaises(HTTPException):request_plan(client,input="question")
 
 
+    def test_history_archive_and_replay_preserve_exact_plan(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from app.learned_history import LearnedHistory, restore_plan
+        self.ready()
+        p=prepare(QUESTION,self.sources,self.sid)
+        conn,_=self.driver([(140501,"ابزار",Decimal("12.34"),3,2,1,1)])
+        with patch("app.source_reports.open_sqlserver",return_value=conn):
+            raw=p.run(self.sources)
+        with TemporaryDirectory() as root:
+            h=LearnedHistory(Path(root)/"history.db","admin1")
+            saved=h.save_run(p,raw)
+            entry=h.get(saved["id"])
+            self.assertEqual(entry["report"]["rows"],raw["rows"])
+            self.assertEqual(entry["question"],QUESTION)
+            self.assertTrue(entry["can_rerun"])
+            with patch("app.learned_reports.select_with_ai") as ai,patch("app.source_reports.open_sqlserver") as sql:
+                restored=restore_plan(self.sources,entry)
+                self.assertEqual(restored.spec,p.spec)
+                self.assertEqual(restored.review["planning_model"],"saved_plan")
+                self.assertEqual(restored.replay_id,saved["id"])
+                ai.assert_not_called();sql.assert_not_called()
+                self.sem_entry(2,2,"category","عنوان تازه")
+                with self.assertRaises(SourceConflict):
+                    restore_plan(self.sources,entry)
+                sql.assert_not_called()
+            other=LearnedHistory(h.path,"admin2")
+            self.assertEqual(other.list()["items"],[])
+            self.assertIsNone(other.open(saved["id"]))
+            self.assertFalse(other.delete(saved["id"]))
+            self.assertEqual(h.open(saved["id"])["opened"],1)
+            self.assertTrue(h.record_rerun(saved["id"]))
+            self.assertEqual(h.get(saved["id"])["rerun"],1)
+            self.assertTrue(h.delete(saved["id"]))
+
+    def test_history_stores_full_500_rows_without_legacy_or_sql_fields(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from app.learned_history import LearnedHistory, RAW_FIELDS
+        from app.report_history import ReportHistory
+        self.ready()
+        p=prepare(QUESTION,self.sources,self.sid)
+        row={"groups":[{"value":"1405/01"},{"value":"ابزار"}],"value":"9007199254740993.000001"}
+        raw=dict.fromkeys(RAW_FIELDS,None)
+        raw.update(label="فروش خالص",group_label="ماه و کالا",rows=[row]*500,sql="SELECT SECRET")
+        with TemporaryDirectory() as root:
+            h=LearnedHistory(Path(root)/"learned.db","a")
+            legacy=ReportHistory(Path(root)/"legacy.db","a")
+            saved=h.save_run(p,raw)
+            entry=h.get(saved["id"])
+            self.assertEqual(entry["row_count"],500)
+            self.assertEqual(entry["report"]["rows"][-1],row)
+            self.assertNotIn("SELECT SECRET",str(entry))
+            self.assertEqual(legacy.list()["items"],[])
+            with self.assertRaises(ValueError):
+                h.save_run(p,dict(raw,rows=[row]*501))
+
+
+
 class PendingTests(TestCase):
     def test_token_actor_expiry_single_use_and_replacement(self):
         clock=[0]
@@ -247,3 +306,4 @@ class PendingTests(TestCase):
             bucket.issue("a",object())
             with self.assertRaises(SourceConflict):bucket.issue("b",object())
             bucket.issue("a",object())
+

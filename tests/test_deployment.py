@@ -38,7 +38,7 @@ class DeploymentTests(TestCase):
     def test_backup_preserves_data_and_removes_only_copied_sessions(self):
         snapshot = self.backup()
         manifest = verify_backup(snapshot)
-        self.assertEqual(len(manifest["databases"]),4)
+        self.assertEqual(len(manifest["databases"]),5)
         self.assertTrue(manifest["accounts_sessions_removed"])
         for name, expected in (("users.sqlite3",0),("report_history.sqlite3",1),("audit.sqlite3",1)):
             table = {"users.sqlite3":"sessions","report_history.sqlite3":"reports","audit.sqlite3":"audit_events"}[name]
@@ -53,11 +53,29 @@ class DeploymentTests(TestCase):
         manifest=verify_backup(snapshot)
         manifest["version"]=1
         manifest["databases"].pop("data_sources.sqlite3")
+        manifest["databases"].pop("report_history.sqlite3.learned.sqlite3")
+        (snapshot/"report_history.sqlite3.learned.sqlite3").unlink()
         (snapshot/"data_sources.sqlite3").unlink()
         (snapshot/"manifest.json").write_text(json.dumps(manifest))
         self.assertEqual(verify_backup(snapshot)["version"],1)
         recovered=recover_backup(snapshot,self.root/"old-recovered")
         self.assertFalse((recovered/"data_sources.sqlite3").exists())
+
+    def test_learned_archive_backup_and_version_two_recovery(self):
+        name="report_history.sqlite3.learned.sqlite3"
+        path=data_paths({"REPORT_HISTORY_DB":str(self.data/"custom.db")})[name]
+        self.assertEqual(path,self.data/"custom.db.learned.sqlite3")
+        snapshot=self.backup()
+        recovered=recover_backup(snapshot,self.root/"new-with-learned")
+        self.assertTrue((recovered/name).is_file())
+        manifest=verify_backup(snapshot)
+        manifest["version"]=2
+        manifest["databases"].pop(name)
+        (snapshot/name).unlink()
+        (snapshot/"manifest.json").write_text(json.dumps(manifest))
+        self.assertEqual(verify_backup(snapshot)["version"],2)
+        recovered=recover_backup(snapshot,self.root/"old-v2")
+        self.assertFalse((recovered/name).exists())
 
     def test_live_wal_snapshot_contains_committed_rows(self):
         with closing(sqlite3.connect(self.paths["audit.sqlite3"])) as writer:

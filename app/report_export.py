@@ -18,6 +18,13 @@ class ExportReport(BaseModel):
     view_description: str | None = Field(default=None, max_length=1000)
     source_row_count: int | None = Field(default=None, ge=0, le=200)
 
+class LearnedExportReport(ExportReport):
+    rows: list[dict[str, str | int | float | bool | None]] = Field(max_length=500)
+    source_row_count: int | None = Field(default=None, ge=0, le=500)
+    # Context and warnings shown for this particular report/view, not source credentials.
+    source_context: str = Field(max_length=4000)
+
+
 def put(sheet, row, col, value):
     cell = sheet.cell(row, col)
     if isinstance(value, str):
@@ -77,6 +84,8 @@ def make_xlsx(report: ExportReport):
     entries = [("عنوان", report.title), ("واحد پول", report.currency), ("تعداد ردیف", len(report.rows)), ("محدود شده", report.truncated), ("آخرین فروش", report.data_freshness.get("latest_confirmed_sales_date")), ("قدمت روز", report.data_freshness.get("sales_age_days")), ("ETL", report.data_freshness.get("etl_status")), ("هشدار", report.data_freshness.get("warning"))]
     if report.view_description is not None:
         entries.extend([("تعداد ردیف‌های گزارش اولیه", report.source_row_count), ("فیلتر و مرتب‌سازی نمای خروجی", report.view_description)])
+    if isinstance(report, LearnedExportReport):
+        entries.append(("منبع و بازه گزارش", report.source_context))
     for i, (k, v) in enumerate(entries, 1):
         put(info, i, 1, k)
         put(info, i, 2, v if isinstance(v, (str, int, float, bool)) or v is None else str(v))

@@ -276,6 +276,8 @@ class Prepared:
     candidate: Candidate
     spec: PreviewRequest
     review: dict
+    question: str = ""
+    replay_id: int | None = None
 
     def run(self,sources, *, allow_untrusted=False):
         k=self.knowledge
@@ -340,7 +342,7 @@ def prepare(question, sources, sid, *, allow_untrusted=False):
             "calendar":{"label":cal["title"],"encoding":cal["encoding"],"path":cal["table"]+"."+cal["column_name"],
                         "pairs":cal["pairs"]},"ranges":[r.model_dump() for r in ranges],
             "local_tls":k.local_tls,"planning_model":model}
-    return Prepared(k,c,request,review)
+    return Prepared(k,c,request,review,question)
 
 
 class PendingPlans:

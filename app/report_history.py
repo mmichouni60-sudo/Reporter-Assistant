@@ -18,6 +18,10 @@ SNAPSHOT_FIELDS = (
 
 
 class ReportHistory:
+    snapshot_fields = SNAPSHOT_FIELDS
+    max_rows = 200
+    max_snapshot_bytes = MAX_SNAPSHOT_BYTES
+
     def __init__(self, path, owner_id=None, *, include_legacy=False):
         self.path = Path(path)
         self.owner_id = owner_id
@@ -79,11 +83,11 @@ class ReportHistory:
             raise ValueError("Invalid question")
         if not isinstance(report.get("title"), str) or not report["title"].strip():
             raise ValueError("Invalid report title")
-        if not isinstance(report.get("rows"), list) or len(report["rows"]) > 200:
+        if not isinstance(report.get("rows"), list) or len(report["rows"]) > self.max_rows:
             raise ValueError("Invalid report rows")
-        snapshot = {key: report[key] for key in SNAPSHOT_FIELDS if key in report}
+        snapshot = {key: report[key] for key in self.snapshot_fields if key in report}
         body = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-        if len(body.encode("utf-8")) > MAX_SNAPSHOT_BYTES:
+        if len(body.encode("utf-8")) > self.max_snapshot_bytes:
             raise ValueError("Snapshot exceeds archive size limit")
         created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._connection() as conn:
@@ -189,3 +193,8 @@ class ReportHistory:
 def history_store(owner_id=None, *, include_legacy=False):
     configured = os.getenv("REPORT_HISTORY_DB", "").strip()
     return ReportHistory(Path(configured).expanduser() if configured else DEFAULT_PATH, owner_id, include_legacy=include_legacy)
+
+
+def learned_history_path(base):
+    base = Path(base).expanduser().resolve()
+    return base.with_name(base.name + ".learned.sqlite3")

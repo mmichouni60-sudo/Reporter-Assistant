@@ -9,7 +9,7 @@ class Element {
     get childElementCount(){return this.children.length}
     async fire(name){return this.listeners[name]?.({preventDefault(){}})}
 }
-const ids=['learned-panel','learned-source','learned-refresh','learned-form','learned-question','learned-send','learned-status','learned-review','learned-output'];
+const ids=['learned-panel','learned-source','learned-refresh','learned-form','learned-question','learned-send','learned-status','learned-review','learned-output','learned-history-load','learned-history-more','learned-history-items','learned-history-status'];
 const date_range={start:'1405/01/01',end:'1405/09/22',days:268,encoding:'jalali_yyyymmdd'};
 const raw={label:'فروش خالص',group_label:'ماه، گروه کالا',calculation:'signed_sum',unit:'ریال',source_name:'DWH',table:'sale.Fact_Invoice',catalog_version:1,
     date_range,time_group:'month',group_columns:[{label:'ماه شمسی',kind:'month'},{label:'گروه کالا',kind:'related'}],
@@ -90,4 +90,39 @@ test('analyst and legacy do not initialize pilot UI',async()=>{
         await import('../../app/ui/js/learned-assistant.js?role='+role);
         assert.equal(els['learned-panel'].hidden,true);
     }
+});
+
+test('learned history opens stored report and replays only after confirmation',async()=>{
+    const els=Object.fromEntries(ids.map(id=>[id,new Element()]));
+    const requests=[];
+    globalThis.document={body:{dataset:{authMode:'users',role:'admin'}},getElementById:id=>els[id],createElement:()=>new Element()};
+    globalThis.window={location:{replace(){}}};
+    const item={id:4,title:'فروش خالص',question:'گزارش ذخیره‌شده',created_at:'2027-01-01T12:00:00+00:00',row_count:2,can_rerun:true};
+    const review={source:'DWH',catalog_version:1,metric:'فروش خالص',unit:'ریال',grain:'خط فاکتور',formula:'جمع',conditions:[],
+        groupings:[],calendar:{label:'تاریخ شمسی',encoding:'jalali_yyyymmdd',path:'تاریخ',pairs:[]},ranges:[date_range],planning_model:'saved_plan'};
+    globalThis.fetch=async(url,opts)=>{
+        requests.push({url,method:opts.method});
+        let data;
+        if(url.endsWith('/sources'))data={sources:[]};
+        else if(url.includes('/history?'))data={items:[item],next_before_id:null};
+        else if(url.endsWith('/4/open'))data={report:raw};
+        else if(url.endsWith('/4/replan'))data={status:'needs_confirmation',token:'new-token',review};
+        else if(url.endsWith('/run'))data={status:'ok',report:raw,history_storage:{status:'saved',id:5}};
+        else throw Error(url);
+        return {ok:true,json:async()=>data};
+    };
+    await import('../../app/ui/js/learned-assistant.js?archive-test=1');
+    await new Promise(resolve=>setImmediate(resolve));
+    await els['learned-history-load'].fire('click');
+    const card=els['learned-history-items'].children[0];
+    await card.children.at(-3).fire('click');
+    assert.match(els['learned-status'].textContent,/دوباره خوانده نشد/);
+    assert.equal(requests.filter(r=>r.url.endsWith('/run')).length,0);
+    assert.match(els['learned-output'].children[2].textContent,/نسخه ذخیره‌شده/);
+    await card.children.at(-2).fire('click');
+    assert.equal(requests.at(-1).url,'/api/assistant/learned/history/4/replan');
+    assert.equal(requests.filter(r=>r.url.endsWith('/run')).length,0);
+    await els['learned-review'].children.at(-2).fire('click');
+    assert.equal(requests.at(-1).url,'/api/assistant/learned/run');
+    assert.match(els['learned-status'].textContent,/ذخیره شد/);
 });

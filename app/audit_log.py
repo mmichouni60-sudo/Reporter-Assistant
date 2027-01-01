@@ -14,7 +14,7 @@ ACTIONS = ("login", "logout", "password_change", "user_list", "user_create",
            "dashboard", "monthly_sales", "export_xlsx", "diagnostics", "audit_read",
            "source_list", "source_create", "source_update", "source_test", "catalog_list", "catalog_scan", "catalog_read",
            "relationship_list", "relationship_generate", "relationship_manual", "relationship_validate", "relationship_decide",
-           "semantic_generate", "semantic_read", "semantic_edit", "semantic_decide", "metric_list", "metric_create", "metric_edit", "metric_decide", "metric_preview", "learned_sources", "learned_plan", "learned_run")
+           "semantic_generate", "semantic_read", "semantic_edit", "semantic_decide", "metric_list", "metric_create", "metric_edit", "metric_decide", "metric_preview", "learned_sources", "learned_plan", "learned_run", "learned_history_list", "learned_history_open", "learned_history_replan", "learned_history_delete", "learned_export_xlsx")
 OUTCOMES = ("success", "denied", "invalid", "not_found", "rate_limited",
             "clarification", "error")
 

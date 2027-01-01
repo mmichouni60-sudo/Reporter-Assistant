@@ -19,7 +19,7 @@ class SourceApiTests(TestCase):
         temp=TemporaryDirectory();self.addCleanup(temp.cleanup);root=Path(temp.name)
         env={"APP_AUTH_MODE":"users","APP_SESSION_SECURE":"no","APP_ALLOWED_HOSTS":"testserver",
              "REPORT_LICENSE_MODE":"development","REPORT_LICENSE_FILE":"",
-             "REPORT_USERS_DB":str(root/"users.sqlite3"),"REPORT_AUDIT_DB":str(root/"audit.sqlite3"),
+             "REPORT_HISTORY_DB":str(root/"history.sqlite3"),"REPORT_USERS_DB":str(root/"users.sqlite3"),"REPORT_AUDIT_DB":str(root/"audit.sqlite3"),
              "REPORT_SOURCES_DB":str(root/"sources.sqlite3"),"REPORT_SOURCES_KEY_FILE":str(root/"sources.key"),
              "REPORT_SOURCE_ALLOW_UNTRUSTED_TLS":"no"}
         for ctx in (patch.dict("os.environ",env),patch("app.licensing.PUBLIC_KEY_PATH",root/"absent.pem"),
@@ -373,6 +373,7 @@ class SourceApiTests(TestCase):
             result=self.client.post(path+"/run",headers=HEADERS,json=token)
             self.assertEqual(result.status_code,200,result.text)
             self.assertEqual(result.json()["report"]["rows"][0]["value"],"SECRET_RESULT")
+            self.assertEqual(result.json()["history_storage"]["status"],"unavailable")
             self.assertEqual(self.client.post(path+"/run",headers=HEADERS,json=token).status_code,409)
             run.assert_called_once()
         events=audit_store().list()["events"]
@@ -380,3 +381,78 @@ class SourceApiTests(TestCase):
         self.assertTrue(any(e["action"]=="learned_run" and e["target_id"]=="b"*32 and e["outcome"]=="success" for e in events))
         for secret in (q,token["token"],"SECRET_RESULT","SELECT SECRET"):
             self.assertNotIn(secret,str(events))
+
+    def test_learned_history_is_owner_private_and_replan_requires_confirmation(self):
+        from app.learned_history import learned_history
+        from app.learned_reports import Prepared, PendingPlans
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        path="/api/assistant/learned"
+        account_store().create("admin2","Admin2",PASSWORD,"admin")
+        self.login()
+        # Create an archive through the same storage used by successful runs.
+        owner=next(x["id"] for x in self.client.get("/api/users").json()["users"] if x["username"]=="admin")
+        h=learned_history(owner)
+        record=h.save("فروش خالص",{"status":"ok","title":"فروش خالص","rows":[{"value":"123"}],"report_state":{"private":"server only"}})
+        rid=record["id"]
+        self.assertEqual(self.client.get(path+"/history").json()["items"][0]["id"],rid)
+        self.assertEqual(self.client.get("/api/reports/history").json()["items"],[])
+        self.assertEqual(self.client.post(f"{path}/history/{rid}/open").status_code,403)
+        opened=self.client.post(f"{path}/history/{rid}/open",headers=HEADERS)
+        self.assertEqual(opened.status_code,200,opened.text)
+        self.assertNotIn("server only",opened.text)
+        for user,status in (("admin2",404),("viewer",403)):
+            self.login(user)
+            for action in ("open","replan"):
+                self.assertEqual(self.client.post(f"{path}/history/{rid}/{action}",headers=HEADERS).status_code,status)
+            self.assertEqual(self.client.delete(f"{path}/history/{rid}",headers=HEADERS).status_code,status)
+        self.login()
+        plan=Prepared(SimpleNamespace(),SimpleNamespace(metric={"id":"b"*32}),None,{"metric":"فروش خالص"})
+        with patch("app.learned_api.pending",PendingPlans()),patch("app.learned_api.restore_plan",return_value=plan),patch.object(Prepared,"run") as execute:
+            replay=self.client.post(f"{path}/history/{rid}/replan",headers=HEADERS)
+            self.assertEqual(replay.status_code,200,replay.text)
+            self.assertEqual(replay.json()["status"],"needs_confirmation")
+            execute.assert_not_called()
+        self.assertEqual(self.client.delete(f"{path}/history/{rid}",headers=HEADERS).status_code,204)
+
+    def test_learned_export_supports_500_rows_and_preserves_exact_amount(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        path="/api/assistant/learned/export/xlsx"
+        body={"title":"فروش خالص","columns":["مبلغ"],"rows":[{"مبلغ":"9007199254740993.000001"}]*500,
+              "column_metadata":[{"name":"مبلغ","kind":"quantity","unit":"ریال"}],
+              "source_context":"DWH | 1405/01/01","data_freshness":{"warning":"تازگی نامشخص"}}
+        self.login("viewer")
+        self.assertEqual(self.client.post(path,headers=HEADERS,json=body).status_code,403)
+        self.login()
+        response=self.client.post(path,headers=HEADERS,json=body)
+        self.assertEqual(response.status_code,200,response.text[:100])
+        workbook=load_workbook(BytesIO(response.content))
+        self.assertEqual(workbook["گزارش"].max_row,501)
+        self.assertEqual(workbook["گزارش"]["A501"].value,"9007199254740993.000001")
+        self.assertIn("DWH | 1405/01/01",[r[1] for r in workbook["مشخصات"].values])
+        self.assertEqual(self.client.post(path,headers=HEADERS,json=body|{"rows":body["rows"]+[body["rows"][0]]}).status_code,422)
+
+    def test_successful_learned_run_archives_server_owned_result(self):
+        from app.learned_reports import Prepared, PendingPlans
+        from app.learned_history import RAW_FIELDS
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        self.login()
+        path="/api/assistant/learned"
+        q="فروش خالص از 1405/01/01 تا 1405/09/22"
+        spec=MagicMock()
+        spec.model_dump.return_value={"expected_revision":1}
+        plan=Prepared(SimpleNamespace(source_id="a"*32,snapshot_id="c"*32),
+                      SimpleNamespace(metric={"id":"b"*32},object_no=1),spec,{"metric":"فروش خالص"},q)
+        raw=dict.fromkeys(RAW_FIELDS,None)
+        raw.update(label="فروش خالص",rows=[{"value":"123"}])
+        with patch("app.learned_api.pending",PendingPlans()),patch("app.learned_api.prepare",return_value=plan),patch.object(Prepared,"run",return_value=raw):
+            response=self.client.post(path+"/plan",headers=HEADERS,json={"source_id":"a"*32,"question":q})
+            response=self.client.post(path+"/run",headers=HEADERS,json={"token":response.json()["token"]})
+            self.assertEqual(response.status_code,200,response.text)
+            saved=response.json()["history_storage"]
+            self.assertEqual(saved["status"],"saved")
+            self.assertEqual(self.client.get(path+"/history").json()["items"][0]["question"],q)
+            opened=self.client.post(path+"/history/"+str(saved["id"])+"/open",headers=HEADERS)
+            self.assertEqual(opened.json()["report"]["rows"],raw["rows"])

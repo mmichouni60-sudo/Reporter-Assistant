@@ -20,6 +20,7 @@ import ssl
 import tempfile
 import time
 from urllib.parse import urlsplit
+from app.report_history import learned_history_path
 from app.licensing import runtime_license, LicenseError
 from urllib.request import build_opener, HTTPSHandler, HTTPRedirectHandler, ProxyHandler
 
@@ -27,11 +28,12 @@ ROOT = Path(__file__).resolve().parents[1]
 DATABASES = {
     "users.sqlite3": ("REPORT_USERS_DB", ("users", "sessions")),
     "report_history.sqlite3": ("REPORT_HISTORY_DB", ("reports", "report_usage")),
+    "report_history.sqlite3.learned.sqlite3": (None, ("reports", "report_usage")),
     "audit.sqlite3": ("REPORT_AUDIT_DB", ("audit_events",)),
     "data_sources.sqlite3": ("REPORT_SOURCES_DB", ("data_sources",)),
 }
 REQUIRED = ("users.sqlite3",)
-BACKUP_VERSION = 2
+BACKUP_VERSION = 3
 
 
 class DeploymentError(Exception):
@@ -40,7 +42,8 @@ class DeploymentError(Exception):
 
 def data_paths(env):
     paths = {name: Path(env.get(key, "").strip() or ROOT / "data" / name).expanduser().resolve()
-             for name, (key, _) in DATABASES.items()}
+             for name, (key, _) in DATABASES.items() if key is not None}
+    paths["report_history.sqlite3.learned.sqlite3"] = learned_history_path(paths["report_history.sqlite3"])
     if len(set(paths.values())) != len(paths):
         raise DeploymentError("Each SQLite database must have its own path.")
     return paths
@@ -156,9 +159,13 @@ def verify_backup(directory):
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         entries = manifest["databases"]
-        if manifest["version"] not in (1, BACKUP_VERSION) or manifest["accounts_sessions_removed"] is not True:
+        if manifest["version"] not in (1, 2, BACKUP_VERSION) or manifest["accounts_sessions_removed"] is not True:
             raise ValueError
-        expected = set(DATABASES) if manifest["version"] == BACKUP_VERSION else set(DATABASES) - {"data_sources.sqlite3"}
+        expected = set(DATABASES)
+        if manifest["version"] < 3:
+            expected.remove("report_history.sqlite3.learned.sqlite3")
+        if manifest["version"] == 1:
+            expected.remove("data_sources.sqlite3")
         if not isinstance(entries, dict) or set(entries) != expected:
             raise ValueError
         for name, entry in entries.items():

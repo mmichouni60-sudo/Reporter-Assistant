@@ -91,3 +91,15 @@ body[data-role=viewer] [data-analyst-only]{display:none!important}
 #learned-review p{margin:6px 0}
 #learned-output th:first-child,#learned-output td:first-child{position:sticky;inset-inline-start:0;background:#fff;z-index:1;box-shadow:-1px 0 #dce3ed;white-space:normal;max-width:220px}
 #learned-output th:first-child{background:#e8eef8;z-index:2}
+
+#learned-history{margin-top:24px;border-top:1px solid #dce3ed;padding-top:12px}
+#learned-history-items>div{border-bottom:1px solid #dce3ed;padding:10px 0}
+#learned-history-items button{margin:3px}
+@media print{
+  body:not(.print-learned) #learned-panel{display:none!important}
+  body.print-learned #history,body.print-learned #learned-panel>h2,body.print-learned #learned-panel>p,
+  body.print-learned #learned-form,body.print-learned #learned-status,body.print-learned #learned-review,
+  body.print-learned #learned-history,body.print-learned #learned-output .report-view-controls{display:none!important}
+  body.print-learned #learned-panel,body.print-learned #learned-output{border:0!important;background:white!important;padding:0!important;margin:0!important}
+  body.print-learned #learned-output th:first-child,body.print-learned #learned-output td:first-child{position:static;box-shadow:none}
+}

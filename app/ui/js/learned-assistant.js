@@ -1,5 +1,6 @@
 import {accountRequest,userMode} from './auth.js?v=20261220-users1';
 import {node} from './tables.js';
+import {exportControls} from './export.js?v=20270101-learned3';
 import {createReportView} from './view-controls.js?v=20270101-learned2';
 
 const el=id=>document.getElementById(id);
@@ -57,11 +58,13 @@ export function initLearned(){
     panel.hidden=false;
     const select=el('learned-source'),refresh=el('learned-refresh'),form=el('learned-form'),q=el('learned-question');
     const send=el('learned-send'),message=el('learned-status'),review=el('learned-review'),output=el('learned-output');
-    let busy=false,active=null;
+    const historyLoad=el('learned-history-load'),historyMore=el('learned-history-more'),historyItems=el('learned-history-items'),historyStatus=el('learned-history-status');
+    let busy=false,active=null,cursor=null;
     const option=(id,name)=>{const opt=node('option',name);opt.value=id;return opt};
     function controls(){
         select.disabled=refresh.disabled=q.disabled=busy;
         send.disabled=busy||!select.value;
+        if(historyLoad)historyLoad.disabled=historyMore.disabled=busy;
     }
     function clear(){
         active=null;review.replaceChildren();output.replaceChildren();message.textContent='';
@@ -77,6 +80,67 @@ export function initLearned(){
         }catch(err){select.replaceChildren(option('','منبع در دسترس نیست'));select.value='';message.textContent=err.message}
         finally{busy=false;controls()}
     }
+    function renderReport(raw,archived=false){
+        const report=learnedTable(raw);
+        const stamp=node('p',raw.source_name+' | '+raw.table+' | نسخه '+raw.catalog_version+' | '+calendarName(raw.date_range)+' '+period(raw.date_range)+' ('+raw.date_range.days+' روز)');
+        output.replaceChildren(node('h3',report.title),stamp);
+        const executed=raw.executed_at?new Intl.DateTimeFormat('fa-IR-u-ca-persian',{dateStyle:'short',timeStyle:'medium',timeZone:'Asia/Tehran'}).format(new Date(raw.executed_at*1000)):'نامشخص';
+        output.append(node('p',(archived?'نسخه ذخیره‌شده؛ بدون اجرای دوباره | ':'')+'زمان اجرای گزارش: '+executed));
+        if(raw.comparison_range){
+            const d=raw.comparison_range;
+            output.append(node('p','دوره دوم: '+period(d)+' ('+d.days+' روز)'));
+            if(!d.equal_days||d.overlap)output.append(node('p',(!d.equal_days?'طول دوره‌ها برابر نیست. ':'')+(d.overlap?'دو دوره هم‌پوشانی دارند.':'')));
+        }
+        const warn=node('p','تازگی و کامل بودن داده‌های منبع تأیید نشده است.'+(raw.local_tls_test?' اتصال آزمایشی بدون اعتبارسنجی گواهی.':''));
+        warn.className='warning';output.append(warn);
+        const view=createReportView(report);
+        const context=stamp.textContent+' | زمان اجرای گزارش: '+executed+(archived?' | نسخه ذخیره‌شده':'')+
+            (raw.comparison_range?' | دوره دوم: '+period(raw.comparison_range)+' ('+raw.comparison_range.days+' روز)':'');
+        output.append(exportControls(report,()=> 'session',output,()=>({...view.current(),source_context:context,
+            data_freshness:{warning:warn.textContent+(raw.comparison_range?(!raw.comparison_range.equal_days?' طول دوره‌ها برابر نیست.':'')+(raw.comparison_range.overlap?' دو دوره هم‌پوشانی دارند.':''):'')}}),{path:'/api/assistant/learned/export/xlsx',filename:'learned-report.xlsx',learned:true}),view.controls,view.content);
+        output.append(node('p','— یعنی مقدار قابل محاسبه وجود ندارد؛ شمارش ردیف‌ها وابسته به دانه‌بندی شاخص است. گروه‌های بدون تطبیق حذف نمی‌شوند.'));
+        if(raw.time_group==='month'&&raw.group_columns?.length)output.append(node('p','روزهای ماه برای هر ترکیب تکرار می‌شوند؛ بین گروه‌ها جمع نکنید. ترکیب بدون فعالیت ساخته نمی‌شود.'));
+        if(raw.comparison_range)output.append(node('p','رشد فقط برای مبنای مثبت و وجود مقدار عددی هر دو دوره محاسبه می‌شود.'));
+        if(raw.calculation==='count_distinct')output.append(node('p','شمارش متمایز هر گروه مستقل است و الزاماً جمع‌پذیر نیست.'));
+    }
+    async function loadHistory(reset=true){
+        if(busy||!historyItems||(!reset&&cursor===null))return;
+        busy=true;controls();
+        try{
+            const data=await accountRequest('/api/assistant/learned/history?limit=25'+(reset?'':'&before_id='+cursor));
+            if(reset)historyItems.replaceChildren();
+            for(const item of data.items){
+                const card=node('div');
+                card.append(node('strong',item.title),node('p',item.question),
+                    node('p',new Intl.DateTimeFormat('fa-IR-u-ca-persian',{dateStyle:'short',timeStyle:'medium',timeZone:'Asia/Tehran'}).format(new Date(item.created_at))+' | '+item.row_count+' ردیف'));
+                const open=node('button','مشاهده گزارش ذخیره‌شده'),rerun=node('button','برنامه اجرای مجدد'),remove=node('button','حذف');
+                open.type=rerun.type=remove.type='button';rerun.disabled=!item.can_rerun;
+                open.addEventListener('click',async()=>{
+                    if(busy)return;clear();busy=true;controls();
+                    try{
+                        const entry=await accountRequest('/api/assistant/learned/history/'+item.id+'/open',{method:'POST'});
+                        renderReport(entry.report,true);message.textContent='گزارش ذخیره‌شده باز شد؛ داده دوباره خوانده نشد.';
+                    }catch(err){message.textContent=err.message}finally{busy=false;controls()}
+                });
+                rerun.addEventListener('click',async()=>{
+                    if(busy)return;clear();busy=true;controls();
+                    try{
+                        const result=await accountRequest('/api/assistant/learned/history/'+item.id+'/replan',{method:'POST'});
+                        active=result.token;renderReview(result);message.textContent='برنامه ذخیره‌شده دوباره اعتبارسنجی شد؛ تاریخ‌ها ثابت‌اند. پس از بررسی تأیید کنید.';
+                    }catch(err){message.textContent=err.message}finally{busy=false;controls()}
+                });
+                remove.addEventListener('click',async()=>{
+                    if(busy||!window.confirm('این نسخه ذخیره‌شده حذف شود؟'))return;
+                    busy=true;controls();
+                    try{await accountRequest('/api/assistant/learned/history/'+item.id,{method:'DELETE'});card.remove();historyStatus.textContent='گزارش حذف شد.'}
+                    catch(err){historyStatus.textContent=err.message}finally{busy=false;controls()}
+                });
+                card.append(open,rerun,remove);historyItems.append(card);
+            }
+            cursor=data.next_before_id;historyMore.hidden=cursor===null;
+            historyStatus.textContent=data.items.length?'تاریخچه به‌روز شد.':'گزارشی در این صفحه وجود ندارد.';
+        }catch(err){historyStatus.textContent=err.message}finally{busy=false;controls()}
+    }
     function renderReview(data){
         const r=data.review;
         review.append(node('h3','بررسی برنامه پیشنهادی'),
@@ -84,6 +148,7 @@ export function initLearned(){
             node('p','دانه‌بندی: '+r.grain),node('p','محاسبه: '+r.formula));
         if(r.conditions.length)review.append(node('p','شرط‌های ثابت شاخص: '+r.conditions.join('؛ ')));
         if(r.null_policy)review.append(node('p',r.null_policy));
+        if(r.planning_model==='saved_plan')review.append(node('p','برنامه ذخیره‌شده با دانش فعلی اعتبارسنجی شد؛ سؤال برای AI ارسال نشد.'));
         if(r.planning_model==='local_dictionary')review.append(node('p','برنامه با تطبیق محلی دانش تأییدشده تهیه شد؛ این سؤال برای AI ارسال نشد.'));
         review.append(node('p','تفکیک: '+(r.groupings.map(a=>a.label+' — '+a.path).join(' | ')||'بدون تفکیک')),
             node('p','تقویم '+calendarName(r.calendar)+': '+r.calendar.label+' | '+r.calendar.path+' | '+r.calendar.pairs.map(p=>p.source+' → '+p.target).join('، ')),
@@ -101,22 +166,9 @@ export function initLearned(){
             try{
                 const result=await accountRequest('/api/assistant/learned/run',{method:'POST',body:{token:data.token}});
                 if(result.status!=='ok')throw Error('گزارش قابل ارائه نیست.');
-                const raw=result.report,report=learnedTable(raw);
-                const stamp=node('p',raw.source_name+' | '+raw.table+' | نسخه '+raw.catalog_version+' | '+calendarName(raw.date_range)+' '+period(raw.date_range)+' ('+raw.date_range.days+' روز)');
-                output.append(node('h3',report.title),stamp);
-                if(raw.comparison_range){
-                    const d=raw.comparison_range;
-                    output.append(node('p','دوره دوم: '+period(d)+' ('+d.days+' روز)'));
-                    if(!d.equal_days||d.overlap)output.append(node('p',(!d.equal_days?'طول دوره‌ها برابر نیست. ':'')+(d.overlap?'دو دوره هم‌پوشانی دارند.':'')));
-                }
-                const warn=node('p','تازگی و کامل بودن داده‌های منبع تأیید نشده است.'+(raw.local_tls_test?' اتصال آزمایشی بدون اعتبارسنجی گواهی.':''));
-                warn.className='warning';output.append(warn);
-                const view=createReportView(report);output.append(view.controls,view.content);
-                output.append(node('p','— یعنی مقدار قابل محاسبه وجود ندارد؛ شمارش ردیف‌ها وابسته به دانه‌بندی شاخص است. گروه‌های بدون تطبیق حذف نمی‌شوند.'));
-                if(raw.time_group==='month'&&raw.group_columns?.length)output.append(node('p','روزهای ماه برای هر ترکیب تکرار می‌شوند؛ بین گروه‌ها جمع نکنید. ترکیب بدون فعالیت ساخته نمی‌شود.'));
-                if(raw.comparison_range)output.append(node('p','رشد فقط برای مبنای مثبت و وجود مقدار عددی هر دو دوره محاسبه می‌شود.'));
-                if(raw.calculation==='count_distinct')output.append(node('p','شمارش متمایز هر گروه مستقل است و الزاماً جمع‌پذیر نیست.'));
-                message.textContent='گزارش از دانش تأییدشده اجرا شد.';
+                renderReport(result.report);
+                message.textContent='گزارش از دانش تأییدشده اجرا شد.'+
+                    (result.history_storage?.status==='saved'?' در تاریخچه منابع نیز ذخیره شد.':' تاریخچه ذخیره نشد.');
             }catch(err){message.textContent=err.message}
             finally{active=null;busy=false;controls();confirm.disabled=true;cancel.disabled=false}
         });
@@ -149,6 +201,8 @@ export function initLearned(){
     });
     q.addEventListener('input',clear);select.addEventListener('change',()=>{clear();controls()});
     refresh.addEventListener('click',load);
+    historyLoad?.addEventListener('click',()=>loadHistory(true));
+    historyMore?.addEventListener('click',()=>loadHistory(false));
     controls();
     void load();
 }
