@@ -1,6 +1,6 @@
 import {accountRequest,userMode} from './auth.js?v=20261220-users1';
 import {node} from './tables.js';
-import {createReportView} from './view-controls.js?v=20261218-view1';
+import {createReportView} from './view-controls.js?v=20270101-learned2';
 
 const el=id=>document.getElementById(id);
 const period=r=>r.start+' تا '+r.end;
@@ -10,25 +10,25 @@ const calendarName=r=>r.encoding==='jalali_yyyymmdd'?'شمسی':'میلادی';
 export function learnedTable(report){
     const axes=report.group_columns||[];
     const columns=[],column_metadata=[];
-    const add=(name,kind='unknown',unit=null)=>{
+    const add=(name,kind='unknown',unit=null,chart=true)=>{
         let key=name,i=2;
         while(columns.includes(key))key=name+' ('+(i++)+')';
-        columns.push(key);column_metadata.push({name:key,kind,unit});return key;
+        columns.push(key);column_metadata.push({name:key,kind,unit,chart});return key;
     };
     const groupNames=axes.length?axes.map(a=>add(a.label)):[add(report.group_label||'محدوده')];
     const monthly=report.time_group==='month';
-    const days=monthly?add(axes.length?'روز تقویمی ماه':'روز در بازه','quantity'):null;
+    const days=monthly?add(axes.length?'روز تقویمی ماه':'روز در بازه','quantity','روز',false):null;
     const comparing=!!report.comparison_range;
     const suffix=report.unit?' ('+report.unit+')':'';
-    const base=add(report.label+(comparing?' مبنا':'')+suffix,'quantity');
-    const current=comparing?add(report.label+' دوره دوم'+suffix,'quantity'):null;
-    const delta=comparing?add('تغییر'+suffix,'quantity'):null;
-    const growth=comparing?add('درصد رشد','percentage','%'):null;
-    const count=add(comparing?'ردیف مبنا':'ردیف مشمول','quantity');
-    const count2=comparing?add('ردیف دوره دوم','quantity'):null;
+    const base=add(report.label+(comparing?' مبنا':'')+suffix,'quantity',report.unit||null);
+    const current=comparing?add(report.label+' دوره دوم'+suffix,'quantity',report.unit||null):null;
+    const delta=comparing?add('تغییر'+suffix,'quantity',report.unit||null,false):null;
+    const growth=comparing?add('درصد رشد','percentage','%',false):null;
+    const count=add(comparing?'ردیف مبنا':'ردیف مشمول','quantity','ردیف',false);
+    const count2=comparing?add('ردیف دوره دوم','quantity','ردیف',false):null;
     const hasValue=report.calculation!=='count_rows';
-    const nonnull=hasValue?add(comparing?'غیرتهی مبنا':'ردیف با مقدار غیرتهی','quantity'):null;
-    const nonnull2=hasValue&&comparing?add('غیرتهی دوره دوم','quantity'):null;
+    const nonnull=hasValue?add(comparing?'غیرتهی مبنا':'ردیف با مقدار غیرتهی','quantity','ردیف',false):null;
+    const nonnull2=hasValue&&comparing?add('غیرتهی دوره دوم','quantity','ردیف',false):null;
     function value(group,related){
         return group.relation_status==='unmatched'?'بدون تطبیق در جدول مقصد'
             :group.value===null?(related?'مقدار دسته‌بندی تهی در مقصد':'بدون مقدار'):group.value;
@@ -48,7 +48,7 @@ export function learnedTable(report){
         return o;
     });
     return {title:report.label+' | '+(report.group_label?'به تفکیک '+report.group_label:'جمع کل'),
-        chart:'table',columns,column_metadata,rows,row_count:rows.length,truncated:false};
+        chart:report.group_label?'table':'none',columns,column_metadata,rows,row_count:rows.length,truncated:false};
 }
 
 export function initLearned(){
@@ -84,6 +84,7 @@ export function initLearned(){
             node('p','دانه‌بندی: '+r.grain),node('p','محاسبه: '+r.formula));
         if(r.conditions.length)review.append(node('p','شرط‌های ثابت شاخص: '+r.conditions.join('؛ ')));
         if(r.null_policy)review.append(node('p',r.null_policy));
+        if(r.planning_model==='local_dictionary')review.append(node('p','برنامه با تطبیق محلی دانش تأییدشده تهیه شد؛ این سؤال برای AI ارسال نشد.'));
         review.append(node('p','تفکیک: '+(r.groupings.map(a=>a.label+' — '+a.path).join(' | ')||'بدون تفکیک')),
             node('p','تقویم '+calendarName(r.calendar)+': '+r.calendar.label+' | '+r.calendar.path+' | '+r.calendar.pairs.map(p=>p.source+' → '+p.target).join('، ')),
             node('p',r.ranges.map((d,i)=>(r.ranges.length===2?(i===0?'مبنا: ':'دوره دوم: '):'بازه: ')+period(d)).join(' | ')));
@@ -130,7 +131,19 @@ export function initLearned(){
         try{
             const result=await accountRequest('/api/assistant/learned/plan',{method:'POST',body:{source_id,question}});
             if(result.status==='needs_confirmation'){active=result.token;renderReview(result);message.textContent='برنامه پیشنهادی را بررسی کنید.'}
-            else message.textContent=result.message||'برنامه قابل اجرا یافت نشد.';
+            else {
+                message.textContent=result.message||'برنامه قابل اجرا یافت نشد.';
+                if(result.options?.length){
+                    const details=node('details'),summary=node('summary','عنوان‌های قابل استفاده در این منبع');
+                    details.append(summary);details.open=true;
+                    for(const item of result.options){
+                        details.append(node('h4',item.metric),
+                            node('p','تفکیک‌ها: '+(item.groupings.join(' | ')||'بدون تفکیک')),
+                            node('p','تقویم: '+item.calendars.join(' | ')));
+                    }
+                    review.append(details);
+                }
+            }
         }catch(err){message.textContent=err.message}
         finally{busy=false;controls()}
     });

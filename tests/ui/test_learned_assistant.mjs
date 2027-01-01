@@ -6,6 +6,7 @@ class Element {
     replaceChildren(...children){this.children=children}
     addEventListener(name,fn){this.listeners[name]=fn}
     setAttribute(){}
+    get childElementCount(){return this.children.length}
     async fire(name){return this.listeners[name]?.({preventDefault(){}})}
 }
 const ids=['learned-panel','learned-source','learned-refresh','learned-form','learned-question','learned-send','learned-status','learned-review','learned-output'];
@@ -30,7 +31,7 @@ test('admin learned conversation reviews a plan before executing and keeps exact
         requests.push({url,body});assert.equal(opts.headers['x-reporter-request'],'1');
         let data;
         if(url.endsWith('/sources'))data={sources:[{id:'source1',name:'DWH'}]};
-        else if(url.endsWith('/plan')){planCount++;data=planCount===3?{status:'needs_clarification',message:'تاریخ را مشخص کنید.'}:{status:'needs_confirmation',token:'token'+planCount,review}}
+        else if(url.endsWith('/plan')){planCount++;data=planCount===3?{status:'needs_clarification',message:'تاریخ را مشخص کنید.',options:[{metric:'فروش خالص',groupings:['سطح اول گروه‌بندی کالا'],calendars:['تاریخ شمسی']}]}:{status:'needs_confirmation',token:'token'+planCount,review}}
         else if(url.endsWith('/run'))data={status:'ok',report:raw};
         else throw Error(url);
         return {ok:true,json:async()=>data};
@@ -57,10 +58,28 @@ test('admin learned conversation reviews a plan before executing and keeps exact
     assert.equal(report.rows[0]['فروش خالص (ریال)'],'9007199254740993.000001');
     assert.equal(report.rows[1]['گروه کالا'],'بدون تطبیق در جدول مقصد');
     assert.equal(report.rows[1]['فروش خالص (ریال)'],null);
+    assert.equal(report.column_metadata.find(c=>c.name==='روز تقویمی ماه').chart,false);
+    assert.equal(report.column_metadata.find(c=>c.name==='ردیف مشمول').chart,false);
+    assert.equal(report.column_metadata.find(c=>c.name==='فروش خالص (ریال)').unit,'ریال');
+    const total=learnedTable({...raw,group_label:null,time_group:null,group_columns:[],rows:[{value:'7',matched_rows:'10',non_null_rows:'10'}]});
+    assert.equal(total.chart,'none');
+    const grouped=learnedTable({...raw,group_label:'گروه کالا',time_group:null,group_columns:[],
+        rows:[{group:'ابزار',value:'7',matched_rows:'10',non_null_rows:'10'}]});
+    // Render a real chart in the DOM mock; only one measure gets a legend.
+    els['learned-output'].style={};
+    const originalCreate=document.createElement;
+    document.createElement=()=>Object.assign(originalCreate(),{style:{}});
+    document.createElementNS=(_ns,_tag)=>Object.assign(document.createElement(),{namespaceURI:'http://www.w3.org/2000/svg'});
+    const {chart}=await import('../../app/ui/js/charts.js?v=20270101-learned2');
+    const rendered=chart(grouped);
+    assert.equal(rendered.children[0].children.length,1);
+    assert.match(rendered.children[0].children[0].textContent,/فروش خالص/);
+    assert.equal(chart(total),null);
     const {filterReport}=await import('../../app/ui/js/report-view.js?v=20261218-view1');
     assert.equal(filterReport(report,{numericColumn:'فروش خالص (ریال)',min:'9007199254740993.000001'}).report.rows.length,1);
     await form.fire('submit');assert.match(els['learned-status'].textContent,/تاریخ/);
-    assert.equal(plan.children.length,0);
+    assert.equal(plan.children.length,1);
+    assert.match(plan.children[0].children[2].textContent,/سطح اول گروه‌بندی کالا/);
 });
 
 test('analyst and legacy do not initialize pilot UI',async()=>{

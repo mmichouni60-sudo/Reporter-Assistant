@@ -208,7 +208,7 @@ def _related_options(db, snapshot_id, object_no, src, rel, semantic):
                              "table":[table["id"],table["revision"]],
                              "group":[group["id"],group["revision"]]})
         yield {"relation_id":rel["id"],"column":c["ordinal"],"expected_context":token,
-               "title":group["label"],"table":dst["schema"]+"."+dst["name"],
+               "title":group["label"],"aliases":group["aliases"],"table":dst["schema"]+"."+dst["name"],
                "column_name":c["name"],"pairs":pairs},dst,c
 
 

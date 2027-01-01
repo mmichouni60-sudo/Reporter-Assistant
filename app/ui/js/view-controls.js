@@ -1,5 +1,5 @@
 import {node, table} from './tables.js';
-import {chart} from './charts.js';
+import {chart} from './charts.js?v=20270101-learned2';
 import {label, digits} from './format.js';
 import {defaultView, filterReport, isNumeric} from './report-view.js?v=20261218-view1';
 

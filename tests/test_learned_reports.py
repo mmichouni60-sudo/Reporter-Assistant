@@ -1,4 +1,5 @@
 """Learned reports: reviewed dictionary only, actor-bound confirmation, real compiler path."""
+from contextlib import closing
 from decimal import Decimal
 import json
 from unittest import TestCase
@@ -95,13 +96,73 @@ class LearnedReportTests(TestCase):
                         selection.model_copy(update={"groupings":["g999"]}),
                         selection.model_copy(update={"groupings":selection.groupings*2}),
                         Selection(status="clarification",metric="",groupings=[],calendar="",clarification="untrusted")):
-            with patch("app.learned_reports.select_with_ai",return_value=(invalid,"mock")),patch("app.source_reports.open_sqlserver") as connect:
+            with patch("app.learned_reports._local_selection",return_value=None),patch("app.learned_reports.select_with_ai",return_value=(invalid,"mock")),patch("app.source_reports.open_sqlserver") as connect:
                 result=prepare(QUESTION,self.sources,self.sid)
                 self.assertEqual(result["status"],"needs_clarification")
                 self.assertNotIn("untrusted",str(result))
                 connect.assert_not_called()
         with self.assertRaises(ValidationError):
             Selection.model_validate(selection.model_dump()|{"sql":"SELECT 1"})
+
+    def test_four_live_question_forms_resolve_lexical_hierarchy_without_ai(self):
+        self.ready()
+        self.sem_entry(2,2,"category","سطح اول گروه‌بندی کالا")
+        queries=[
+            ("فروش خالص از ۱۴۰۵/۰۱/۰۱ تا ۱۴۰۵/۰۹/۲۲ چقدر است؟",[],False),
+            ("فروش خالص از ۱۴۰۵/۰۱/۰۱ تا ۱۴۰۵/۰۹/۲۲ به تفکیک گروه کالا چقدر است؟",["سطح اول گروه‌بندی کالا"],False),
+            ("فروش خالص از ۱۴۰۵/۰۱/۰۱ تا ۱۴۰۵/۰۹/۲۲ به تفکیک ماه شمسی و گروه کالا چقدر است؟",["ماه تقویم","سطح اول گروه‌بندی کالا"],False),
+            ("فروش خالص به تفکیک گروه کالا در بازه ۱۴۰۴/۰۱/۰۱ تا ۱۴۰۴/۰۹/۲۲ را با بازه ۱۴۰۵/۰۱/۰۱ تا ۱۴۰۵/۰۹/۲۲ مقایسه کن.",["سطح اول گروه‌بندی کالا"],True),
+        ]
+        with patch("app.learned_reports.select_with_ai") as ai,patch("app.source_reports.open_sqlserver") as connect:
+            for q,labels,compare in queries:
+                p=prepare(q,self.sources,self.sid)
+                self.assertIsInstance(p,Prepared,q)
+                self.assertEqual([g["label"] for g in p.review["groupings"]],labels)
+                self.assertEqual(p.spec.comparison_range is not None,compare)
+                self.assertEqual(p.review["planning_model"],"local_dictionary")
+            ai.assert_not_called();connect.assert_not_called()
+
+    def test_approved_related_aliases_preserved_and_resolved(self):
+        self.ready()
+        self.sem_entry(2,2,"category","طبقه تجاری محصول",aliases=["گروه كالا"])
+        k=load_knowledge(self.sources,self.sid)
+        entry=next(g for g in k.candidates["m1"].vocabulary()["groupings"] if g["label"]=="طبقه تجاری محصول")
+        self.assertEqual(entry["aliases"],["گروه كالا"])
+        with patch("app.learned_reports.select_with_ai") as ai:
+            p=prepare(QUESTION,self.sources,self.sid)
+            self.assertIsInstance(p,Prepared)
+            self.assertEqual(p.review["groupings"][1]["label"],"طبقه تجاری محصول")
+            ai.assert_not_called()
+
+    def test_two_hierarchy_levels_require_explicit_choice(self):
+        self.ready()
+        self.sem_entry(2,2,"category","سطح اول گروه‌بندی کالا")
+        self.sem_entry(2,3,"category","سطح دوم گروه‌بندی کالا")
+        with patch("app.learned_reports.select_with_ai") as ai:
+            result=prepare(QUESTION,self.sources,self.sid)
+            self.assertEqual(result["status"],"needs_clarification")
+            self.assertIn("سطح دوم گروه‌بندی کالا",result["options"][0]["groupings"])
+            precise=prepare(QUESTION.replace("گروه کالا","سطح اول گروه‌بندی کالا"),self.sources,self.sid)
+            self.assertIsInstance(precise,Prepared)
+            ai.assert_not_called()
+
+    def test_local_does_not_discard_filter_or_unsupported_group(self):
+        self.ready()
+        with patch("app.learned_reports.select_with_ai") as ai:
+            for suffix in (" فقط ابزار"," و برند"," و گروه کالا"," با بیشترین رشد"," و ۱۰ مورد برتر"):
+                r=prepare(QUESTION+suffix,self.sources,self.sid)
+                self.assertEqual(r["status"],"needs_clarification",suffix)
+            ai.assert_not_called()
+
+    def test_local_calendar_ambiguity_and_explicit_month(self):
+        self.ready();self.sem_entry(3,3,"gregorian_day","روز میلادی")
+        with patch("app.learned_reports.select_with_ai") as ai:
+            r=prepare(QUESTION,self.sources,self.sid)
+            self.assertEqual(r["status"],"needs_clarification")
+            p=prepare(QUESTION.replace("ماه و","ماه شمسی و"),self.sources,self.sid)
+            self.assertIsInstance(p,Prepared)
+            self.assertEqual(p.review["calendar"]["encoding"],"jalali_yyyymmdd")
+            ai.assert_not_called()
 
     def test_stale_metric_or_source_block_before_sql(self):
         k=self.ready()
@@ -118,7 +179,7 @@ class LearnedReportTests(TestCase):
 
     def test_new_catalog_and_tls_policy(self):
         self.ready()
-        with self.sources._connect() as db:
+        with closing(self.sources._connect()) as db, db:
             db.execute("UPDATE data_sources SET trust_tls=1 WHERE id=?",(self.sid,))
         self.assertEqual(available_sources(self.sources),[])
         with self.assertRaises(SourceConflict):load_knowledge(self.sources,self.sid)

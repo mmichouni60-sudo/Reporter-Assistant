@@ -2,8 +2,9 @@ import {node} from './tables.js';
 import {metadata,label,display} from './format.js';
 export function chart(r){
  if(!['bar','line','table'].includes(r.chart)||!r.rows?.length||!r.columns?.length)return null;
- const metrics=r.columns.filter(c=>['amount','quantity','percentage'].includes(metadata(r,c).kind));
- const dimensions=r.columns.filter(c=>!metrics.includes(c));
+ const numeric=r.columns.filter(c=>['amount','quantity','percentage'].includes(metadata(r,c).kind));
+ const metrics=numeric.filter(c=>metadata(r,c).chart!==false);
+ const dimensions=r.columns.filter(c=>!numeric.includes(c));
  if(dimensions.length!==1||!metrics.length)return null;
  const x=dimensions[0],wrap=node('div'),groups=new Map();
  for(const c of metrics){const m=metadata(r,c),key=m.kind+'|'+m.unit;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(c)}
@@ -22,3 +23,4 @@ export function chart(r){
  }
  return wrap.childElementCount?wrap:null
 }
+
