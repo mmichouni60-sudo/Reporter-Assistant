@@ -71,3 +71,10 @@ body[data-role=viewer] [data-analyst-only]{display:none!important}
 .metric-calendar input{margin-top:4px}
 #metric-section .metric-calendar .inline-check{display:flex;flex-basis:100%;max-width:none;gap:8px;align-items:center}
 #metric-section .metric-calendar .inline-check input{width:auto;margin:0}
+
+.metric-groupings{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+#metric-section .metric-groupings label{max-width:none;margin:4px 0;min-width:0}
+.metric-groupings .hint{grid-column:1/-1;margin:4px 0}
+@media(min-width:900px){.metric-groupings{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:8px}}
+#metric-section .metric-preview-result th:first-child,#metric-section .metric-preview-result td:first-child{position:sticky;inset-inline-start:0;background:#fff;z-index:1;box-shadow:-1px 0 #dce3ed;max-width:220px;white-space:normal}
+#metric-section .metric-preview-result th:first-child{background:#e8eef8;z-index:2}

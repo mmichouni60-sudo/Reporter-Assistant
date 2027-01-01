@@ -5,13 +5,14 @@ There is no SQL text input, AI, or implicit DWH mapping. One direct reviewed
 dimension can be grouped without ever multiplying source rows.
 """
 from contextlib import closing
+from dataclasses import dataclass
 from decimal import Decimal, localcontext, ROUND_HALF_UP
 from datetime import date, timedelta
 import re
 import json
 import threading
 import time
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator, field_validator
 
@@ -20,6 +21,8 @@ from app.source_metrics import MetricStore, MetricEdit, _definition, _type, INT_
 from app.source_relationships import _quote, _table
 
 MAX_GROUPS = 100
+MAX_MULTI_GROUPS = 500
+MAX_AXES = 3
 MAX_CALENDAR_DAYS = 3660
 QUERY_TIMEOUT = 15
 _PREVIEW_LOCK = threading.Lock()
@@ -66,6 +69,47 @@ class CalendarRange(DateBounds, RelatedGroup):
     pass
 
 
+class LocalAxis(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["column"]
+    column: Ordinal
+    revision: StrictInt = Field(ge=1,le=2**31-1)
+
+
+class RelatedAxis(RelatedGroup):
+    kind: Literal["related"]
+
+
+class MonthAxis(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["month"]
+
+
+Grouping = Annotated[LocalAxis | RelatedAxis | MonthAxis, Field(discriminator="kind")]
+
+
+@dataclass(frozen=True)
+class ResolvedAxis:
+    """The compiler only receives axes resolved against the current catalog."""
+    kind: str
+    label: str
+    column: int | None = None
+    dimension: tuple | None = None
+
+    def public(self,obj,calendar):
+        if self.kind=="related":
+            public,_,_=self.dimension
+            return {"kind":self.kind,"label":self.label,"table":public["table"],
+                    "column_name":public["column_name"],"pairs":public["pairs"]}
+        if self.kind=="month":
+            public,_,_=calendar
+            return {"kind":self.kind,"label":self.label,"table":public["table"],
+                    "column_name":public["column_name"],"pairs":public["pairs"]}
+        c=next(c for c in obj["columns"] if c["ordinal"]==self.column)
+        return {"kind":self.kind,"label":self.label,"table":obj["schema"]+"."+obj["name"],
+                "column_name":c["name"]}
+
+
 class PreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: StrictInt = Field(ge=1, le=2**31-1)
@@ -77,6 +121,7 @@ class PreviewRequest(BaseModel):
     date_range: CalendarRange | None = None
     time_group: Literal["month"] | None = None
     comparison_range: DateBounds | None = None
+    groupings: list[Grouping] | None = Field(default=None,min_length=2,max_length=MAX_AXES)
 
     @model_validator(mode="after")
     def group_revision_required(self):
@@ -89,6 +134,17 @@ class PreviewRequest(BaseModel):
         if self.time_group is not None and (self.group_column is not None or self.related_group is not None
                                             or self.comparison_range is not None):
             raise ValueError("Monthly grouping cannot be combined with another grouping or comparison")
+        if self.groupings is not None:
+            if any(x is not None for x in (self.group_column,self.group_revision,self.related_group,self.time_group)):
+                raise ValueError("Use either ordered groupings or the legacy grouping fields")
+            identities=[(g.kind,g.column) if g.kind=="column" else
+                        (g.kind,g.relation_id,g.column) if g.kind=="related" else (g.kind,)
+                        for g in self.groupings]
+            if len(set(identities))!=len(identities):
+                raise ValueError("Duplicate grouping axes are not allowed")
+            if any(g.kind=="month" for g in self.groupings):
+                if self.date_range is None or self.comparison_range is not None:
+                    raise ValueError("Monthly grouping needs a single calendar range")
         return self
 
 
@@ -251,13 +307,25 @@ def _verify_calendar_range(cursor,calendar,spec,*,months=None):
     return len(days)
 
 
+def _month_expression(calendar,period_state):
+    # The selected approved day encoding, not an unreviewed month column.
+    day="cal.[group_value]"
+    month=f"(YEAR({day})*100+MONTH({day}))" if calendar[0]["encoding"]=="gregorian_date" else f"({day}/100)"
+    return f"CASE WHEN ({period_state})=1 THEN {month} END"
+
+
 def compile_preview(obj, definition, group=None, *, dimension=None, calendar=None, date_range=None,
-                    time_group=None, comparison_range=None):
+                    time_group=None, comparison_range=None, axes=None):
     """Return one SELECT and parameter list; called only after approval checks."""
     if (time_group or comparison_range is not None) and (calendar is None or date_range is None):
         raise SourceConflict("برای گزارش زمانی، تقویم و بازه تأییدشده لازم است.")
     if time_group and (time_group!="month" or group is not None or dimension is not None or comparison_range is not None):
         raise SourceConflict("تفکیک ماهانه با تفکیک یا مقایسه دیگر قابل ترکیب نیست.")
+    if axes is not None:
+        if not 2<=len(axes)<=MAX_AXES or group is not None or dimension is not None or time_group is not None:
+            raise SourceConflict("دو یا سه تفکیک مستقل انتخاب کنید.")
+        if any(a.kind=="month" for a in axes) and (calendar is None or date_range is None or comparison_range is not None):
+            raise SourceConflict("تفکیک ماهانه به یک بازه تقویم نیاز دارد.")
     # Validate canonical types again before compilation, including old stored definitions.
     p = _definition(MetricEdit(**definition, expected_revision=0), obj)
     cols = {c["ordinal"]: c for c in obj["columns"]}
@@ -337,28 +405,49 @@ def compile_preview(obj, definition, group=None, *, dimension=None, calendar=Non
         joined+=calendar_join
         conditions.append("("+period_state+")<>0")
     if time_group=="month":
-        # The approved day encoding is the authority for month/year. No name or
-        # unapproved auxiliary month column is used, and year is never discarded.
-        day="cal.[group_value]"
-        month=f"(YEAR({day})*100+MONTH({day}))" if calendar[0]["encoding"]=="gregorian_date" else f"({day}/100)"
-        grouping=f"CASE WHEN ({period_state})=1 THEN {month} END"
-    selected = ([grouping + " AS [group_value]"] if grouping else []) + [
+        grouping=_month_expression(calendar,period_state)
+    # Each related axis gets an independent one-row-per-key map. Even two
+    # attributes of the same destination can never multiply the fact row.
+    expressions=[]; states=[]; value_aliases=[]; state_aliases=[]
+    if axes is not None:
+        for i,axis in enumerate(axes):
+            value_aliases.append(f"[g{i}]")
+            if axis.kind=="column":
+                expressions.append("f."+_quote(physical(axis.column)["name"]))
+            elif axis.kind=="related":
+                pub,dst,c=axis.dimension
+                alias=f"d{i}"
+                fragment,rel_state=_dimension_join(obj,dst,pub["pairs"],c,alias=alias)
+                joined+=fragment
+                expressions.append(f"{alias}.[group_value]")
+                states.append(rel_state)
+                state_aliases.append(f"[rs{i}]")
+            elif axis.kind=="month":
+                expressions.append(_month_expression(calendar,period_state))
+            else:
+                raise SourceConflict("نوع تفکیک نامعتبر است.")
+    else:
+        if grouping:
+            expressions.append(grouping);value_aliases.append("[group_value]")
+        if state:
+            states.append(state);state_aliases.append("[relationship_state]")
+    selected = [expr+" AS "+alias for expr,alias in zip(expressions,value_aliases)] + [
         expr+" AS ["+alias+"]" for expr,alias in zip(first,("metric_value","matched_rows","non_null_rows"))]
     if second is not None:
         selected += [expr+" AS ["+alias+"]" for expr,alias in zip(second,("compare_value","compare_matched_rows","compare_non_null_rows"))]
-    if state:
-        selected.append(state + " AS [relationship_state]")
+    selected += [expr+" AS "+alias for expr,alias in zip(states,state_aliases)]
     if period_state:
         selected.append(period_state + " AS [period_state]")
-    sql = "SELECT " + (f"TOP ({MAX_GROUPS+1}) " if grouping else "") + ", ".join(selected)
+    group_limit=MAX_MULTI_GROUPS if axes is not None else MAX_GROUPS
+    sql = "SELECT " + (f"TOP ({group_limit+1}) " if expressions else "") + ", ".join(selected)
     sql += " FROM " + _table(obj) + " AS f" + joined
     if conditions:
         sql += " WHERE " + " AND ".join(conditions)
-    group_keys=[key for key in (grouping,state,period_state) if key]
+    group_keys=expressions+states+([period_state] if period_state else [])
     if group_keys:
         sql += " GROUP BY "+", ".join(group_keys)
-    if grouping:
-        sql += f" ORDER BY {grouping}" + (", [relationship_state]" if state else "") + (", [period_state]" if period_state else "")
+    if expressions:
+        sql += " ORDER BY "+", ".join(expressions+state_aliases+(["[period_state]"] if period_state else []))
     sql += " OPTION (MAXDOP 1)"
     return sql, params
 
@@ -420,6 +509,55 @@ def _empty_aggregate(calculation):
     return (0 if calculation in {"count_rows","count_distinct"} else None,0,0)
 
 
+def _multi_rows(raw, axes, months, comparing):
+    n=len(axes)
+    values_count=6 if comparing else 3
+    related_count=sum(a.kind=="related" for a in axes)
+    width=n+values_count+related_count
+    rows=[]
+    seen=set()
+    for record in raw:
+        r=tuple(record)
+        if len(r)!=width:
+            raise PreviewUnavailable("تعداد ستون‌های نتیجه چندتفکیکی خارج از انتظار است.")
+        states=r[n+values_count:]
+        if any(type(v) is not int or v not in (0,1,2) for v in states):
+            raise PreviewUnavailable("وضعیت اتصال گروه‌ها خارج از انتظار است.")
+        if 2 in states:
+            raise SourceConflict("برای بعضی ردیف‌های مشمول، بیش از یک کلید مقصد تطبیق دارد؛ گزارش برای جلوگیری از تکرار مبلغ متوقف شد.")
+        state_iter=iter(states)
+        groups=[]
+        month_days=None
+        for i,a in enumerate(axes):
+            v=r[i]
+            if a.kind=="month":
+                if type(v) is not int or v not in months:
+                    raise PreviewUnavailable("ماه خروجی با روزهای بررسی‌شده تقویم سازگار نیست.")
+                groups.append({"value":f"{v//100:04d}/{v%100:02d}"})
+                month_days=months[v]
+            elif a.kind=="related":
+                state=next(state_iter)
+                if state==0 and v is not None:
+                    raise PreviewUnavailable("مقدار گروه بدون تطبیق خارج از انتظار است.")
+                groups.append({"value":_group_value(v),"relation_status":"matched" if state==1 else "unmatched"})
+            else:
+                groups.append({"value":_group_value(v)})
+        key=tuple((g["value"],g.get("relation_status")) for g in groups)
+        if key in seen:
+            raise PreviewUnavailable("ترکیب گروه تکراری در نتیجه گزارش وجود دارد.")
+        seen.add(key)
+        item={"groups":groups,"value":_number(r[n]),"matched_rows":_number(r[n+1]),"non_null_rows":_number(r[n+2])}
+        if month_days is not None:
+            item["calendar_days"]=month_days
+        if comparing:
+            item["comparison_value"]=_number(r[n+3])
+            item["comparison_matched_rows"]=_number(r[n+4])
+            item["comparison_non_null_rows"]=_number(r[n+5])
+            item["change"],item["growth_percent"]=_comparison_values(item["value"],item["comparison_value"])
+        rows.append(item)
+    return rows
+
+
 class SourcePreview:
     def __init__(self, sources):
         self.sources = sources
@@ -452,29 +590,49 @@ class SourcePreview:
                     _bounds(spec.comparison_range,calendar[0]["encoding"])
                 if spec.time_group=="month":
                     group_label="ماه شمسی" if calendar[0]["encoding"]=="jalali_yyyymmdd" else "ماه میلادی"
+            axes=None
+            if spec.groupings is not None:
+                axes=[]
+                for g in spec.groupings:
+                    if g.kind=="column":
+                        c=next((c for c in obj["columns"] if c["ordinal"]==g.column),None)
+                        s=sem.get(g.column)
+                        if c is None or not can_group(c,s) or s["revision"]!=g.revision:
+                            raise SourceConflict("یکی از ستون‌های تفکیک یا تأیید آن دیگر معتبر نیست؛ فهرست را دوباره بارگذاری کنید.")
+                        axes.append(ResolvedAxis("column",s["label"],column=g.column))
+                    elif g.kind=="related":
+                        dim=self.metrics.resolve_related(db,snap_id,object_no,obj,g)
+                        axes.append(ResolvedAxis("related",dim[0]["title"],dimension=dim))
+                    else:
+                        axes.append(ResolvedAxis("month","ماه شمسی" if calendar[0]["encoding"]=="jalali_yyyymmdd" else "ماه میلادی"))
+                group_label="، ".join(a.label for a in axes)
             source = self.sources._row(db, sid)
             if source["last_test_status"] != "connected":
                 raise SourceConflict("ابتدا آزمون اتصال همین نسخه منبع را با موفقیت انجام دهید.")
             # Definitions come from the SQLite record, not from the request.
-            return snap, obj, m, json.loads(row["payload_json"]), group_label, dimension, calendar
+            return snap, obj, m, json.loads(row["payload_json"]), group_label, dimension, calendar, axes
 
     def run(self, sid, snap_id, object_no, metric_id, spec, *, allow_untrusted=False):
         if not _PREVIEW_LOCK.acquire(blocking=False):
             raise SourceConflict("یک پیش‌نمایش دیگر در حال اجراست؛ پس از اتمام دوباره تلاش کنید.")
         try:
-            snap, obj, metric, p, group_label, dimension, calendar = self._checked(sid, snap_id, object_no, metric_id, spec)
+            snap, obj, metric, p, group_label, dimension, calendar, axes = self._checked(sid, snap_id, object_no, metric_id, spec)
             source, password = self.sources.connection_profile(sid, allow_untrusted=allow_untrusted, require_test=True)
             if source["revision"] != snap["source_revision"]:
                 raise SourceConflict("منبع در حین آماده‌سازی تغییر کرد؛ دوباره بررسی کنید.")
             sql, params = compile_preview(obj, p, spec.group_column, dimension=dimension,calendar=calendar,date_range=spec.date_range,
-                                          time_group=spec.time_group,comparison_range=spec.comparison_range)
+                                          time_group=spec.time_group,comparison_range=spec.comparison_range,axes=axes)
             comparing=spec.comparison_range is not None
             monthly=spec.time_group=="month"
-            grouped = spec.group_column is not None or dimension is not None or monthly
-            limit = MAX_GROUPS if grouped else (2 if calendar is not None else 1)
+            multi=axes is not None
+            axis_month=multi and any(a.kind=="month" for a in axes)
+            grouped = spec.group_column is not None or dimension is not None or monthly or multi
+            limit = MAX_MULTI_GROUPS if multi else MAX_GROUPS if grouped else (2 if calendar is not None else 1)
+            axis_count=len(axes) if multi else int(grouped)
+            relation_count=sum(a.kind=="related" for a in axes) if multi else int(dimension is not None)
             calendar_days=None
             compare_days=None
-            months={} if monthly else None
+            months={} if monthly or axis_month else None
             # Recheck just before the live operation (and discard results if changed during it).
             self._checked(sid, snap_id, object_no, metric_id, spec)
             try:
@@ -484,8 +642,18 @@ class SourcePreview:
                         _verify_metadata(cursor, obj)
                         if dimension is not None:
                             _verify_metadata(cursor, dimension[1])
+                        verified={(obj["schema"],obj["name"])}
+                        if multi:
+                            for a in axes:
+                                if a.kind=="related":
+                                    target=a.dimension[1]
+                                    key=(target["schema"],target["name"])
+                                    if key not in verified:
+                                        _verify_metadata(cursor,target)
+                                        verified.add(key)
                         if calendar is not None:
-                            _verify_metadata(cursor,calendar[1])
+                            if (calendar[1]["schema"],calendar[1]["name"]) not in verified:
+                                _verify_metadata(cursor,calendar[1])
                             calendar_days=_verify_calendar_range(cursor,calendar,spec.date_range,months=months)
                             if comparing:
                                 compare_days=_verify_calendar_range(cursor,calendar,spec.comparison_range)
@@ -497,9 +665,9 @@ class SourcePreview:
                 raise PreviewUnavailable("اجرای پیش‌نمایش ناموفق بود؛ اتصال، دسترسی خواندن، محدودیت زمان و نوع داده را بررسی کنید.") from None
             self._checked(sid, snap_id, object_no, metric_id, spec)
             if len(raw) > limit:
-                raise SourceConflict("تعداد گروه‌ها بیش از ۱۰۰ است؛ پیش‌نمایش ناقص نمایش داده نمی‌شود.")
+                raise SourceConflict("تعداد ترکیب گروه‌ها بیش از ۵۰۰ است؛ بازه را کوتاه‌تر یا تفکیک‌ها را کمتر کنید." if multi else "تعداد گروه‌ها بیش از ۱۰۰ است؛ پیش‌نمایش ناقص نمایش داده نمی‌شود.")
             if calendar is not None:
-                width=(4 if grouped else 3)+(3 if comparing else 0)+(1 if dimension is not None else 0)+1
+                width=axis_count+3+(3 if comparing else 0)+relation_count+1
                 if any(len(r)!=width or type(r[-1]) is not int or r[-1] not in (1,2) for r in raw):
                     raise PreviewUnavailable("وضعیت تاریخ گزارش خارج از انتظار است.")
                 if any(r[-1]==2 for r in raw):
@@ -523,8 +691,8 @@ class SourcePreview:
                     seen[r[0]]=r
                 # Preserve all months in the verified range, even without activity.
                 raw=[seen.get(key,(key,)+_empty_aggregate(metric["calculation"])) for key in sorted(months)]
-            rows = []
-            for r in raw:
+            rows = _multi_rows(raw,axes,months,comparing) if multi else []
+            for r in ([] if multi else raw):
                 offset = 1 if grouped else 0
                 item={"group": _group_value(r[0]) if grouped else None,
                       "value": _number(r[offset]), "matched_rows": _number(r[offset+1]),
@@ -549,7 +717,8 @@ class SourcePreview:
                     "date_range": ({"start":spec.date_range.start,"end":spec.date_range.end,
                         "days":calendar_days,"encoding":calendar[0]["encoding"],"table":calendar[0]["table"],
                         "column_name":calendar[0]["column_name"],"pairs":calendar[0]["pairs"]} if calendar is not None else None),
-                    "time_group":spec.time_group,
+                    "time_group":"month" if axis_month else spec.time_group,
+                    "group_columns":[a.public(obj,calendar) for a in axes] if multi else None,
                     "comparison_range":({"start":spec.comparison_range.start,"end":spec.comparison_range.end,
                          "days":compare_days,"equal_days":compare_days==calendar_days,
                          "overlap":max(spec.date_range.start,spec.comparison_range.start)<=min(spec.date_range.end,spec.comparison_range.end)}

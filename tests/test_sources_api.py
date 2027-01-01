@@ -316,3 +316,22 @@ class SourceApiTests(TestCase):
             self.login("viewer")
             self.assertEqual(self.client.post(path,json=body|{"comparison_range":compare},headers=HEADERS).status_code,403)
         self.assertNotIn("1405/01/01",str(audit_store().list()["events"]))
+
+    def test_multi_preview_contract(self):
+        self.login()
+        path="/api/data-sources/"+"a"*32+"/catalog/"+"b"*32+"/objects/1/metrics/"+"c"*32+"/preview"
+        local={"kind":"column","column":3,"revision":4}
+        related={"kind":"related","relation_id":"e"*32,"column":2,"expected_context":"f"*64}
+        body={"expected_revision":2,"expected_context":"d"*64,"groupings":[local,related]}
+        with patch("app.source_api.SourcePreview.run",return_value={"rows":[]}) as run:
+            for bad in (body|{"groupings":[local,local]},body|{"group_column":3,"group_revision":4},
+                        body|{"groupings":[local,related|{"sql":"SELECT 1"}]}):
+                self.assertEqual(self.client.post(path,json=bad,headers=HEADERS).status_code,422)
+            self.assertEqual(self.client.post(path,json=body).status_code,403)
+            run.assert_not_called()
+            res=self.client.post(path,json=body,headers=HEADERS)
+            self.assertEqual(res.status_code,200,res.text)
+            self.assertEqual([g.kind for g in run.call_args.args[-1].groupings],["column","related"])
+            self.login("viewer")
+            self.assertEqual(self.client.post(path,json=body,headers=HEADERS).status_code,403)
+        self.assertNotIn("f"*64,str(audit_store().list()["events"]))

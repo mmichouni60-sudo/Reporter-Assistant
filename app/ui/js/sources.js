@@ -506,7 +506,7 @@ function relatedDiagnosticPanel(data){
 function previewPanel(metric,data){
     const panel=node('div');panel.className='metric-preview';
     panel.append(node('h4','پیش‌نمایش زنده گزارش'));
-    const hint=node('p','ردیف‌های مشمول شاخص؛ تفکیک از همین جدول یا یک جدول بُعد تأییدشده. فیلتر تاریخ اختیاری است؛ تازگی و کامل بودن داده‌ها تأیید نشده است.');hint.className='hint';panel.append(hint);
+    const hint=node('p','ردیف‌های مشمول شاخص؛ تا سه تفکیک از جدول اصلی، ابعاد تأییدشده یا ماه تقویم. فیلتر تاریخ اختیاری است؛ تازگی و کامل بودن داده‌ها تأیید نشده است.');hint.className='hint';panel.append(hint);
     const label=node('label','تفکیک گزارش'),group=node('select');
     // Only server-approved low-cardinality roles are offered. The server independently rechecks.
     const all=node('option','بدون تفکیک (جمع کل / تعداد کل)');all.value='';group.append(all);
@@ -518,12 +518,31 @@ function previewPanel(metric,data){
         const opt=node('option','جدول مرتبط: '+r.title+' — '+r.table+'.'+r.column_name+' | '+path);
         opt.value=r.relation_id+':'+r.column;group.append(opt);
     }
-    label.append(group);panel.append(label);
+    label.append(group);const groupBox=node('div');groupBox.className='metric-groupings';groupBox.append(label);panel.append(groupBox);
     const calendarBox=node('div');calendarBox.className='metric-calendar';
     const calendarLabel=node('label','محدوده تاریخ'),calendar=node('select');
     calendar.append(option('','بدون محدودیت تاریخ'));
     const calendars=data.calendar_options||[];
     if(calendars.length)group.append(option('calendar-month','ماه تقویم (بر اساس تاریخ انتخابی)'));
+    const extraGroups=[];
+    for(const title of ['تفکیک دوم (اختیاری)','تفکیک سوم (اختیاری)']){
+        const fieldLabel=node('label',title),field=node('select');
+        field.append(option('','بدون تفکیک اضافی'));
+        for(const item of Array.from(group.children).slice(1))field.append(option(item.value,item.textContent));
+        field.disabled=true;fieldLabel.append(field);groupBox.append(fieldLabel);extraGroups.push(field);
+    }
+    const [group2,group3]=extraGroups;
+    const multiHint=node('p','تا سه تفکیک مستقل؛ حداکثر ۵۰۰ ترکیب در پیش‌نمایش چندتفکیکی.');
+    multiHint.className='hint';groupBox.append(multiHint);
+    const selectedGroups=()=>[group.value,group2.value,group3.value].filter(Boolean);
+    function groupingSpec(value){
+        if(value==='calendar-month')return {kind:'month'};
+        const local=groups.find(c=>String(c.ordinal)===value);
+        if(local)return {kind:'column',column:local.ordinal,revision:local.semantic.revision};
+        const r=related.find(r=>r.relation_id+':'+r.column===value);
+        if(r)return {kind:'related',relation_id:r.relation_id,column:r.column,expected_context:r.expected_context};
+        throw Error('گزینه تفکیک معتبر نیست؛ فهرست را بازخوانی کنید.');
+    }
     for(const c of calendars){
         const path=c.pairs.map(p=>p.source+' → '+p.target).join('، ');
         const kind=c.encoding==='jalali_yyyymmdd'?'شمسی':'میلادی';
@@ -543,7 +562,7 @@ function previewPanel(metric,data){
     compareStartLabel.append(compareStart);compareEndLabel.append(compareEnd);
     compareStartLabel.hidden=compareEndLabel.hidden=true;
     calendarBox.append(compareStartLabel,compareEndLabel);
-    const compareHint=node('p','بازه اول مبنا و بازه دوم مقایسه است. هر دو در همان تقویم محاسبه می‌شوند؛ برای مقایسه ماهانه فعلاً یک بازه و تفکیک ماه انتخاب کنید.');
+    const compareHint=node('p','بازه اول مبنا و بازه دوم مقایسه است. هر دو در همان تقویم محاسبه می‌شوند؛ مقایسه فقط برای تفکیک‌های غیرماهانه فعال است.');
     compareHint.className='hint';compareHint.hidden=true;calendarBox.append(compareHint);
     const calendarHint=node('p',calendars.length?'بازه حداکثر ۳۶۶۰ روز؛ ابتدا و انتها باید در تقویم موجود باشند.':'برای فعال شدن فیلتر تاریخ، رابطه مستقیم تقویم، نقش و دانه‌بندی جدول مقصد و ستون روز شمسی یا میلادی را تأیید کنید.');
     calendarHint.className='hint';calendarBox.append(calendarHint);
@@ -561,15 +580,21 @@ function previewPanel(metric,data){
     const output=node('div');output.className='metric-preview-result';
     panel.append(button,message,output,relationHint,relatedDiagnosticPanel(data));
     const clearResult=()=>{output.replaceChildren();if(available)message.textContent=''};
+    function updateGroupingControls(){
+        if(!group.value){group2.value=group3.value='';}
+        group2.disabled=!group.value;
+        if(!group2.value)group3.value='';
+        group3.disabled=!group.value||!group2.value;
+    }
     function updateComparison(){
-        const enabled=!!calendar.value&&group.value!=='calendar-month';
+        const enabled=!!calendar.value&&!selectedGroups().includes('calendar-month');
         compare.disabled=!enabled;
         if(!enabled)compare.checked=false;
         const show=enabled&&compare.checked;
         compareStartLabel.hidden=compareEndLabel.hidden=compareHint.hidden=!show;
         compareStart.disabled=compareEnd.disabled=!show;
     }
-    group.addEventListener('change',()=>{updateComparison();clearResult()});
+    for(const field of [group,...extraGroups])field.addEventListener('change',()=>{updateGroupingControls();updateComparison();clearResult()});
     compare.addEventListener('change',()=>{updateComparison();clearResult()});
     calendar.addEventListener('change',()=>{
         const chosen=calendars.find(c=>c.relation_id+':'+c.column===calendar.value);
@@ -584,21 +609,27 @@ function previewPanel(metric,data){
     });
     for(const field of [start,end,compareStart,compareEnd])field.addEventListener('input',clearResult);
     button.addEventListener('click',()=>run(async()=>{
-        output.replaceChildren();button.disabled=true;group.disabled=true;calendar.disabled=true;start.disabled=end.disabled=compare.disabled=compareStart.disabled=compareEnd.disabled=true;
+        output.replaceChildren();button.disabled=true;group.disabled=group2.disabled=group3.disabled=true;calendar.disabled=true;start.disabled=end.disabled=compare.disabled=compareStart.disabled=compareEnd.disabled=true;
         const selected=groups.find(c=>String(c.ordinal)===group.value);
         const linked=related.find(r=>r.relation_id+':'+r.column===group.value);
         try{
-            const body={expected_revision:metric.revision,expected_context:metric.review_context,
-                group_column:selected?.ordinal??null,group_revision:selected?.semantic.revision??null};
-            if(linked)body.related_group={relation_id:linked.relation_id,column:linked.column,expected_context:linked.expected_context};
+            const body={expected_revision:metric.revision,expected_context:metric.review_context};
+            const selections=selectedGroups();
+            if(new Set(selections).size!==selections.length)throw Error('تفکیک تکراری مجاز نیست.');
+            if(selections.length>1){
+                body.groupings=selections.map(groupingSpec);
+            }else{
+                body.group_column=selected?.ordinal??null;body.group_revision=selected?.semantic.revision??null;
+                if(linked)body.related_group={relation_id:linked.relation_id,column:linked.column,expected_context:linked.expected_context};
+            }
             const chosen=calendars.find(c=>c.relation_id+':'+c.column===calendar.value);
             if(chosen){
                 if(!start.value.trim()||!end.value.trim())throw Error('ابتدا و انتهای بازه تاریخ را وارد کنید.');
                 body.date_range={relation_id:chosen.relation_id,column:chosen.column,expected_context:chosen.expected_context,start:start.value.trim(),end:end.value.trim()};
             }
-            if(group.value==='calendar-month'){
+            if(selections.includes('calendar-month')){
                 if(!chosen)throw Error('برای تفکیک ماهانه، ابتدا تقویم و بازه تاریخ را انتخاب کنید.');
-                body.time_group='month';
+                if(selections.length===1)body.time_group='month';
             }
             if(compare.checked){
                 if(!chosen||!compareStart.value.trim()||!compareEnd.value.trim())throw Error('تاریخ ابتدا و انتهای دوره دوم را وارد کنید.');
@@ -609,6 +640,11 @@ function previewPanel(metric,data){
             const stamp=node('p',result.source_name+' | '+result.table+(result.related_table?' ← '+result.related_table:'')+' | نسخه '+result.catalog_version+' | '+date.format(new Date(result.executed_at*1000)));
             stamp.className='hint';output.append(stamp);
             if(result.related_pairs?.length){const link=node('p','رابطه: '+result.related_pairs.map(p=>p.source+' → '+p.target).join('، '));link.className='hint';output.append(link);}
+            const axes=result.group_columns||[];
+            for(const axis of axes){
+                const link=node('p','تفکیک '+axis.label+': '+axis.table+'.'+axis.column_name+(axis.pairs?.length?' | '+axis.pairs.map(p=>p.source+' → '+p.target).join('، '):''));
+                link.className='hint';output.append(link);
+            }
             if(result.date_range){
                 const d=result.date_range;
                 const period=node('p',(result.comparison_range?'دوره مبنا ':'دوره ')+(d.encoding==='jalali_yyyymmdd'?'شمسی':'میلادی')+': '+d.start+' تا '+d.end+' | '+d.days.toLocaleString('fa-IR')+' روز | '+d.table+'.'+d.column_name+' | '+d.pairs.map(p=>p.source+' → '+p.target).join('، '));
@@ -628,16 +664,22 @@ function previewPanel(metric,data){
             const hasValue=result.calculation!=='count_rows';
             const comparing=!!result.comparison_range,monthly=result.time_group==='month';
             const unit=result.unit?' ('+result.unit+')':'';
-            const titles=comparing?[result.group_label||'محدوده',result.label+' مبنا'+unit,result.label+' دوره دوم'+unit,
+            const groupTitles=axes.length?axes.map(a=>axes.filter(b=>b.label===a.label).length>1?a.label+' ('+a.table+'.'+a.column_name+(a.pairs?.length?' | '+a.pairs.map(p=>p.source+' → '+p.target).join('، '):'')+')':a.label):[result.group_label||'محدوده'];
+            const titles=comparing?[...groupTitles,result.label+' مبنا'+unit,result.label+' دوره دوم'+unit,
                 'تغییر'+unit,'رشد (%)','ردیف مبنا','ردیف دوره دوم',...(hasValue?['غیرتهی مبنا','غیرتهی دوره دوم']:[])]
-                :[result.group_label||'محدوده',...(monthly?['روز در بازه']:[]),result.label+unit,'ردیف مشمول',...(hasValue?['ردیف با مقدار غیرتهی']:[])];
+                :[...groupTitles,...(monthly?[axes.length?'روز تقویمی ماه':'روز در بازه']:[]),result.label+unit,'ردیف مشمول',...(hasValue?['ردیف با مقدار غیرتهی']:[])];
             for(const title of titles){
                 const th=node('th',title);th.scope='col';hr.append(th);
             }
             head.append(hr);
             for(const r of result.rows){
                 const tr=node('tr');
-                tr.append(node('td',r.relation_status==='unmatched'?'بدون تطبیق در جدول مقصد':result.group_label?(r.group===null?(result.related_table?'مقدار دسته‌بندی تهی در مقصد':'بدون مقدار'):r.group):'کل'));
+                if(axes.length){
+                    for(let i=0;i<axes.length;i++){
+                        const cell=r.groups[i],a=axes[i];
+                        tr.append(node('td',cell.relation_status==='unmatched'?'بدون تطبیق در جدول مقصد':cell.value===null?(a.kind==='related'?'مقدار دسته‌بندی تهی در مقصد':'بدون مقدار'):cell.value));
+                    }
+                }else tr.append(node('td',r.relation_status==='unmatched'?'بدون تطبیق در جدول مقصد':result.group_label?(r.group===null?(result.related_table?'مقدار دسته‌بندی تهی در مقصد':'بدون مقدار'):r.group):'کل'));
                 const values=comparing?[r.value,r.comparison_value,r.change,r.growth_percent,r.matched_rows,r.comparison_matched_rows,
                     ...(hasValue?[r.non_null_rows,r.comparison_non_null_rows]:[])]
                     :[...(monthly?[String(r.calendar_days)]:[]),r.value,r.matched_rows,...(hasValue?[r.non_null_rows]:[])];
@@ -652,10 +694,13 @@ function previewPanel(metric,data){
                 output.append(node('p',missing?'تعداد ردیف‌های بدون تطبیق در مقصد: '+exactNumber(missing.matched_rows)+(comparing?' (مبنا)، '+exactNumber(missing.comparison_matched_rows)+' (دوره دوم)':'')+'؛ این ردیف‌ها از گزارش حذف نشده‌اند.':'همه ردیف‌های مشمول دارای تطبیق در مقصد هستند؛ برای این گزارش کلید تکراری مؤثر مشاهده نشد.'));
             }
             if(comparing)output.append(node('p','تغییر = دوره دوم منهای مبنا؛ درصد رشد فقط برای مقدار مبنای مثبت و نتیجه عددی هر دو دوره محاسبه می‌شود.'));
-            if(monthly)output.append(node('p','همه ماه‌های تقویم در بازه، حتی ماه بدون ردیف، نمایش داده می‌شوند؛ تعداد روز هر ماه فقط بخش واقع‌شده در بازه است.'));
+            if(axes.length){
+                output.append(node('p','تفکیک‌ها به صورت ترکیب‌های واقعی ردیف‌های مشمول نمایش داده شده‌اند. ردیف بدون تطبیق برای هر بُعد جداست و حذف نشده است.'));
+                if(monthly)output.append(node('p','ترکیب‌های ماه و سایر بُعدها فقط در صورت وجود ردیف مشمول نمایش داده می‌شوند. روز تقویمی ماه برای هر ترکیب تکرار می‌شود و نباید بین گروه‌ها جمع شود.'));
+            }else if(monthly)output.append(node('p','همه ماه‌های تقویم در بازه، حتی ماه بدون ردیف، نمایش داده می‌شوند؛ تعداد روز هر ماه فقط بخش واقع‌شده در بازه است.'));
             if(result.group_label&&result.calculation==='count_distinct')output.append(node('p','شمارش متمایز در هر گروه مستقل است؛ جمع شمارش گروه‌ها ممکن است از شمارش متمایز کل بیشتر باشد.'));
             return 'نتیجه مستقیماً از منبع داده خوانده شد.';
-        }finally{button.disabled=!available;group.disabled=false;calendar.disabled=false;start.disabled=end.disabled=!calendar.value;updateComparison()}
+        }finally{button.disabled=!available;group.disabled=false;calendar.disabled=false;start.disabled=end.disabled=!calendar.value;updateGroupingControls();updateComparison()}
     },message));
     return panel;
 }
